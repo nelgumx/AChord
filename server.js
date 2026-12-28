@@ -2,6 +2,7 @@ import express from 'express';
 import fs from 'fs';
 import path from 'path';
 import { fileURLToPath } from 'url';
+import crypto from 'crypto';
 import { GoogleGenAI } from '@google/genai';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -40,12 +41,12 @@ function getAI() {
   return cachedAi;
 }
 
-// Lightweight per-user rate limiter (30 strip-batches per minute so long scrolling screenshots scan smoothly)
+// Lightweight per-user rate limiter (40 strip-batches per minute so parallel long-screenshot scans run smoothly)
 const rateBuckets = new Map();
 function checkRateLimit(key) {
   const now = Date.now();
   const windowMs = 60_000;
-  const maxReqs = 30;
+  const maxReqs = 40;
   const recent = (rateBuckets.get(key) || []).filter((t) => now - t < windowMs);
   if (recent.length >= maxReqs) {
     rateBuckets.set(key, recent);
@@ -81,6 +82,10 @@ function checkRequestRateLimit(key) {
   return true;
 }
 
+// Short-TTL cache of verified Firebase ID tokens so parallel scan batches skip redundant lookup round-trips
+const tokenCache = new Map();
+const TOKEN_CACHE_TTL_MS = 60_000;
+
 async function verifyVerifiedToken(req, missingMsg = 'Please sign in to continue.') {
   const authHeader = String(req.headers.authorization || '');
   if (!authHeader.startsWith('Bearer ')) {
@@ -92,6 +97,11 @@ async function verifyVerifiedToken(req, missingMsg = 'Please sign in to continue
   }
   if (!firebaseApiKey) {
     return { ok: false, status: 500, error: 'Server authentication config is missing.' };
+  }
+  const cacheKey = crypto.createHash('sha256').update(idToken).digest('hex');
+  const cached = tokenCache.get(cacheKey);
+  if (cached && Date.now() < cached.expiresAt) {
+    return cached.result;
   }
   const res = await fetch(
     `https://identitytoolkit.googleapis.com/v1/accounts:lookup?key=${encodeURIComponent(firebaseApiKey)}`,
@@ -113,12 +123,20 @@ async function verifyVerifiedToken(req, missingMsg = 'Please sign in to continue
   if (!user.emailVerified || !email) {
     return { ok: false, status: 403, error: 'Please verify your email address first.' };
   }
-  return {
+  const result = {
     ok: true,
     uid: user.localId,
     email,
     displayName: String(user.displayName || '').trim().slice(0, 100)
   };
+  tokenCache.set(cacheKey, { result, expiresAt: Date.now() + TOKEN_CACHE_TTL_MS });
+  if (tokenCache.size > 200) {
+    const now = Date.now();
+    for (const [k, v] of tokenCache.entries()) {
+      if (now >= v.expiresAt) tokenCache.delete(k);
+    }
+  }
+  return result;
 }
 
 async function verifyAdminToken(req) {
@@ -155,21 +173,14 @@ function cleanText(val, maxLen) {
     .slice(0, maxLen);
 }
 
-const SCAN_SYSTEM_INSTRUCTION = `You are a precision chord-sheet transcriber for guitar and worship songbooks.
-Given one or more screenshots or photos of a song chord sheet (including tall scrolling screenshots split into sequential strips), accurately extract:
-1. "title": The exact song title (clean title case, no extra app UI labels). Only return it when visible in the image(s); on continuation parts where no title header appears, return "".
-2. "artist": The artist or songwriter name if clearly shown. Otherwise return "".
-3. "text": The chord-and-lyric sheet formatted for a monospace font (Courier Prime).
-
-Formatting rules for "text":
-- Ignore ALL app/phone/browser UI chrome: clocks, battery icons, back arrows, share buttons, sticky top/bottom bars, ads, "Key: ...", "Tuning: ...", "Capo: ...", "Chords", "TRANSPOSE", "AUTOFIT", "FONT", "EDIT", chord diagram drawings, audio bars, comments, watermarks, page numbers.
-- Keep section labels on their own line, such as [Intro], [Verse], [Verse 1], [Pre-Chorus], [Chorus], [Bridge], [Instrumental], [Tag], [Outro]. Put one blank line between sections.
-- For every sung line with chords, put the chord line DIRECTLY above the lyric line. Use plain ASCII spaces so each chord starts directly above the exact word or syllable where it appears in the image.
-- Keep standard chord symbols exact, including accidentals, slash basses, and extensions (e.g., G, C, D, Em, Am, C#m, Bb, F#m7, D/F#, G/B, Cadd9, Gsus4). Separate adjacent chords on the same line with at least one space.
-- If multiple images are sent together, merge them seamlessly in reading order and NEVER duplicate overlapping lines across the boundary between those images.
-- If continuation context (previous transcribed lines) is provided, DO NOT repeat any overlapping lines from the end of that context—start cleanly with the first NEW line after it. Still keep legitimate repeated choruses that appear later in the screenshot.
-- If a continuation image contains ONLY blank space, ads, comments, footer links, or chord diagrams with no lyrics/chords, return empty strings for title, artist, and text.
-- Do not add commentary, markdown fences, or explanations.`;
+const SCAN_SYSTEM_INSTRUCTION = `Transcribe chord sheets accurately to JSON: title, artist, text (monospace Courier Prime).
+Rules:
+- Ignore phone/app UI, clocks, icons, ads, Key/Capo/Tuning labels, chord diagrams, buttons, comments, watermarks, page numbers.
+- Keep section labels on their own line ([Intro], [Verse 1], [Pre-Chorus], [Chorus], [Interlude], [Instrumental], [Bridge], [Tag], [Outro]) with one blank line between sections.
+- Preserve instrumental/intro/interlude chord lines verbatim, including repeat markers (e.g., "Em G x4").
+- Place each chord line directly above its lyric line using ASCII spaces so chords align over the exact syllable. Keep exact chord symbols (e.g., F#m7, D/F#, Cadd9, Bb), separated by at least one space.
+- Merge multiple strips in reading order without duplicating overlap. For continuation parts, return title:"" and artist:"" unless visible at top; return empty strings if only blank space/ads/diagrams remain.
+- Output JSON only.`;
 
 const SCAN_SCHEMA = {
   type: 'object',
@@ -263,7 +274,7 @@ app.post('/api/scan-song', express.json({ limit: '18mb' }), async (req, res) => 
           model: 'gemini-helium',
           system_instruction: SCAN_SYSTEM_INSTRUCTION,
           input: inputParts,
-          generation_config: { thinking_level: 'low' },
+          generation_config: { thinking_level: 'minimal' },
           store: false,
           response_format: {
             type: 'text',

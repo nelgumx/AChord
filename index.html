@@ -1019,7 +1019,12 @@ Continue with Google
 <script>
 const $=id=>document.getElementById(id);
 const N=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'],F={Db:'C#',Eb:'D#',Gb:'F#',Ab:'G#',Bb:'A#'};
-const RE=/^[A-G][#b]?(maj|min|m|sus|add|dim|aug)?\d*(sus\d|add\d|b\d|#\d)*(\/[A-G][#b]?)?$/;
+const CHORD_SRC='[A-G][#b]?(?:maj|min|m|sus|add|dim|aug)?\\d*(?:sus\\d+|add\\d+|b\\d+|#\\d+)*(?:\\/[A-G][#b]?)?';
+const RE=new RegExp('^'+CHORD_SRC+'$');
+const CHORD_LEAD_LABEL_RE=/^\[?\s*(?:intro|interlude|instrumental|outro|bridge|tag|turnaround|vamp|solo|ending|coda|refrain)(?:\s+\d+[a-z]?)?\s*\]?\s*[:\-–—](?=\s)/i;
+const CHORD_PAREN_NOTE_RE=/^\((?:[xX×]?\d+[xX×]?|(?:hold|repeat|mute|pm|ring|fade|soft|softly|once|play)(?:\s+(?:\d+[xX×]?|[xX×]\d+|out|in|softly|quietly|slowly|twice|again))*)\)$/i;
+const CHORD_PLAIN_RE=/^(?:\[[xX×]?\d+[xX×]?\]|[xX×]\d+|\d+[xX×]|[nN]\.?[cC]\.?|\|+[:]*|[:]+\|+|\|+|[\-–—/•·→.,;~%()\[\]{}:]+)/;
+const CHORD_TOKEN_AT_RE=new RegExp('^('+CHORD_SRC+')(?=$|[\\s()\\[\\]{}|,:;\\-–—/•·→~%]|\\([xX×]?\\d+[xX×]?\\)|\\[[xX×]?\\d+[xX×]?\\])');
 const demo={title:'Morning Light',artist:'My own song',text:`Verse
 A              D2
 Morning light is on the floor
@@ -1129,21 +1134,85 @@ function queueSongSave(s){
 }
 const idx=n=>N.indexOf(F[n]||n);
 const shift=c=>semis?c.replace(/[A-G][#b]?/g,n=>idx(n)<0?n:N[(idx(n)+semis+120)%12]):c;
-const conv=c=>{c=shift(c);return $('simple').ariaPressed==='true'?c.match(/^[A-G][#b]?(m(?!aj))?/)[0]:c};
-const isChord=l=>l.trim()&&l.trim().split(/\s+/).every(t=>RE.test(t));
+const conv=c=>{
+ c=shift(c);
+ if($('simple').ariaPressed!=='true')return c;
+ const m=c.match(/^[A-G][#b]?(m(?!aj))?/);
+ return m?m[0]:c;
+};
+function parseChordLine(l){
+ if(!l||!l.trim())return null;
+ const parts=[];let i=0,n=l.length,hasChord=false;
+ while(i<n&&/\s/.test(l[i]))i++;
+ const lead=l.slice(i).match(CHORD_LEAD_LABEL_RE);
+ if(lead){
+  parts.push({text:lead[0],chord:null,index:i,end:i+lead[0].length});
+  i+=lead[0].length;
+ }
+ while(i<n){
+  if(/\s/.test(l[i])){i++;continue}
+  const rest=l.slice(i);
+  const cm=rest.match(CHORD_TOKEN_AT_RE);
+  if(cm){
+   parts.push({text:cm[1],chord:cm[1],index:i,end:i+cm[1].length});
+   hasChord=true;i+=cm[1].length;continue;
+  }
+  if(rest[0]==='('){
+   const close=rest.indexOf(')');
+   if(close>0){
+    const grp=rest.slice(0,close+1);
+    if(CHORD_PAREN_NOTE_RE.test(grp)){
+     parts.push({text:grp,chord:null,index:i,end:i+grp.length});
+     i+=grp.length;continue;
+    }
+   }
+  }
+  const pm=rest.match(CHORD_PLAIN_RE);
+  if(pm){
+   parts.push({text:pm[0],chord:null,index:i,end:i+pm[0].length});
+   i+=pm[0].length;continue;
+  }
+  return null;
+ }
+ return hasChord?parts:null;
+}
+const isChord=l=>Boolean(parseChordLine(l));
+function formatChordLineParts(l,mapChord,wrap){
+ const parts=parseChordLine(l);
+ if(!parts)return null;
+ let out='',len=0,prevEnd=0;
+ for(const p of parts){
+  const pad=p.index>prevEnd?Math.max(p.index-len,len?1:0):0;
+  if(pad)out+=' '.repeat(pad),len+=pad;
+  if(p.chord){
+   const next=mapChord?mapChord(p.chord):p.chord;
+   out+=wrap?wrap(next,true):next;
+   len+=next.length;
+  }else{
+   out+=wrap?wrap(p.text,false):p.text;
+   len+=p.text.length;
+  }
+  prevEnd=p.end;
+ }
+ return out;
+}
+const transposeChordLine=l=>formatChordLineParts(l,shift,null)??l;
+function extractChordNames(lines){
+ const names=new Set();
+ for(const l of lines){
+  const parts=parseChordLine(l);
+  if(!parts)continue;
+  for(const p of parts)if(p.chord)names.add(p.chord);
+ }
+ return [...names];
+}
 const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;');
 function render(){
  const used=new Set();
  const curSong=songs[cur]||demo;
  $('view').innerHTML=(curSong.text||'').split('\n').map(l=>{
-  if(!isChord(l))return esc(l);
-  let out='',len=0;
-  for(const m of l.matchAll(/\S+/g)){
-   const c=conv(m[0]);used.add(c);
-   const pad=Math.max(m.index-len,len?1:0);
-   out+=' '.repeat(pad)+'<b tabindex="0" data-c="'+c+'">'+c+'</b>';len+=pad+c.length;
-  }
-  return out;
+  const rendered=formatChordLineParts(l,c=>{const out=conv(c);used.add(out);return out},(t,isC)=>isC?'<b tabindex="0" data-c="'+t+'">'+t+'</b>':esc(t));
+  return rendered===null?esc(l):rendered;
  }).join('\n');
  $('shapes').innerHTML=[...used].map(c=>`<figure tabindex="0" data-c="${c}">${c}${inst==='p'?pianoDiagram(pianoVoicings(c)[0],true):diagram(voicings(c,inst)[0])}</figure>`).join('')||'Add chords to see their shapes.';
  const ko=$('keyOffset');if(ko)ko.textContent=semis===0?'':(semis>0?'+':'')+semis;
@@ -1446,7 +1515,7 @@ function editing(on){
  const sb=$('songBottom');if(sb)sb.hidden=on;
  syncHeaderEditable(on);
  if(on){ // bake the transpose into the text before editing
-  if(semis){songs[cur].text=songs[cur].text.split('\n').map(l=>isChord(l)?l.replace(/\S+/g,shift):l).join('\n');semis=0;queueSongSave(songs[cur])}
+  if(semis){songs[cur].text=songs[cur].text.split('\n').map(transposeChordLine).join('\n');semis=0;queueSongSave(songs[cur])}
   $('src').value=songs[cur].text}else render();
 }
 $('edit').onclick=()=>editing($('src').hidden);
@@ -1872,7 +1941,7 @@ async function pdf(items,name,btn){
   doc.setFont('helvetica','normal').setFontSize(11).text(clean(s.artist),40,70);
   let y=100;
   if($('ot').checked){
-   const names=[...new Set(all.filter(isChord).join(' ').trim().split(/\s+/).filter(Boolean))];
+   const names=extractChordNames(all);
    if(inst==='p'){
     const cols=5,cellW=103,rowH=52;
     const WHITE=[0,2,4,5,7,9,11],BLACK=[[0,1],[1,3],[3,6],[4,8],[5,10]];
@@ -1931,9 +2000,12 @@ function printItems(items){
  sheet.innerHTML=items.map(s=>{
   const all=String(s.text||'').split('\n');
   const lines=showChords?all:all.filter(l=>!isChord(l));
-  const names=showCharts?[...new Set(all.filter(isChord).join(' ').trim().split(/\s+/).filter(Boolean))]:[];
+  const names=showCharts?extractChordNames(all):[];
   const charts=names.length?`<div class="ps-charts">${names.map(c=>`<figure>${esc(c)}${inst==='p'?pianoDiagram(pianoVoicings(c)[0],true):diagram(voicings(c,inst)[0])}</figure>`).join('')}</div>`:'';
-  const body=lines.map(l=>isChord(l)?`<span class="ps-chord">${esc(l)}</span>`:esc(l)).join('\n');
+  const body=lines.map(l=>{
+   const rendered=formatChordLineParts(l,null,(t,isC)=>isC?`<span class="ps-chord">${esc(t)}</span>`:esc(t));
+   return rendered===null?esc(l):rendered;
+  }).join('\n');
   return `<section class="ps-song"><div class="ps-head"><div><h1>${esc(s.title||'Untitled')}</h1>${s.artist?`<p>${esc(s.artist)}</p>`:''}</div>${logoSrc?`<img src="${logoSrc}" alt="">`:''}</div>${charts}<pre class="ps-body">${body}</pre></section>`;
  }).join('');
  $('popt').close();
@@ -2346,12 +2418,23 @@ function renderSlideStageOnly(){
    }
    bodyLines.forEach((ln,li)=>{
     if(li>0)pre.append(document.createTextNode('\n'));
-    if(slideState.chords&&isChord(ln)){
-     const ch=document.createElement('span');
-     ch.className='sl-ch';
-     ch.style.color=st.chordColor||'#D97706';
-     ch.textContent=ln;
-     pre.append(ch);
+    const cParts=slideState.chords?parseChordLine(ln):null;
+    if(cParts){
+     let pos=0;
+     for(const p of cParts){
+      if(p.index>pos)pre.append(document.createTextNode(ln.slice(pos,p.index)));
+      if(p.chord){
+       const ch=document.createElement('span');
+       ch.className='sl-ch';
+       ch.style.color=st.chordColor||'#D97706';
+       ch.textContent=p.text;
+       pre.append(ch);
+      }else{
+       pre.append(document.createTextNode(p.text));
+      }
+      pos=p.end;
+     }
+     if(pos<ln.length)pre.append(document.createTextNode(ln.slice(pos)));
     }else{
      pre.append(document.createTextNode(ln));
     }
@@ -2574,11 +2657,23 @@ async function exportSlidesPptx(){
      const fs=st.size?Math.max(12,Math.min(48,Math.round(st.size*0.72))):Math.max(13,Math.min(24,Math.floor(540/(maxLen*0.62)),Math.floor(290/(Math.max(1,rawLines.length)*1.42))));
      const runs=[];
      rawLines.forEach((ln,li)=>{
-      const isCh=slideState.chords&&isChord(ln);
-      runs.push({
-       text:ln+(li<rawLines.length-1?'\n':''),
-       options:{color:isCh?chordHex:textHex,bold:st.bold!==false,italic:!!st.italic}
-      });
+      const cParts=slideState.chords?parseChordLine(ln):null;
+      const baseOpt={bold:st.bold!==false,italic:!!st.italic};
+      if(cParts){
+       let pos=0;
+       for(const p of cParts){
+        if(p.index>pos)runs.push({text:ln.slice(pos,p.index),options:{...baseOpt,color:textHex}});
+        runs.push({text:p.text,options:{...baseOpt,color:p.chord?chordHex:textHex}});
+        pos=p.end;
+       }
+       const tail=(pos<ln.length?ln.slice(pos):'')+(li<rawLines.length-1?'\n':'');
+       if(tail)runs.push({text:tail,options:{...baseOpt,color:textHex}});
+      }else{
+       runs.push({
+        text:ln+(li<rawLines.length-1?'\n':''),
+        options:{...baseOpt,color:textHex}
+       });
+      }
      });
      slide.addText(runs,{
       x:0.65,y:0.95,w:8.7,h:3.95,
@@ -3262,9 +3357,11 @@ let scanBusy=false;
 const SCAN_MAX=6;
 const SCAN_MAX_STRIPS=20;
 const SCAN_BATCH_SIZE=2;
-const SCAN_SLICE_H=1550;
-const SCAN_TARGET_W=1080;
-const SCAN_OVERLAP=140;
+const SCAN_CONCURRENCY=3;
+const SCAN_SLICE_H=2000;
+const SCAN_TARGET_W=920;
+const SCAN_QUALITY=0.72;
+const SCAN_OVERLAP=180;
 const SCAN_ALLOWED=['image/jpeg','image/png','image/webp'];
 function setScanProg(pct){
  const wrap=$('scanProg'),bar=$('scanProgBar');
@@ -3293,7 +3390,7 @@ function updateScanHint(skipped=0){
  msg.className='scan-msg info';
  if(hasLong){
   const batches=Math.ceil(Math.min(totalEst,SCAN_MAX_STRIPS)/SCAN_BATCH_SIZE);
-  msg.textContent=`Long screenshot detected — will scan cleanly in ${batches} part${batches===1?'':'s'} so no verses are cut off.`;
+  msg.textContent=`Long screenshot detected — scanning in ${batches} fast part${batches===1?'':'s'}${batches>1?' in parallel':''}.`;
  }else if(scanSelected.length>=SCAN_MAX){
   msg.textContent='Maximum of 6 photos selected.';
  }else{
@@ -3568,63 +3665,84 @@ $('scanGo').onclick=async()=>{
    batches.push(strips.slice(i,i+SCAN_BATCH_SIZE));
   }
   const totalBatches=batches.length;
-  let mergedTitle='',mergedArtist='',mergedText='';
+  const results=new Array(totalBatches);
+  let completedBatches=0;
+
+  const isRetryableScanErr=err=>err?.name==='AbortError'||err?.httpStatus===413||err?.httpStatus>=500||/failed to fetch|networkerror|load failed/i.test(err?.message||'');
 
   const runSingleStrip=async(s,pIdx,pCount,prevTail)=>{
    const src=loaded[s.imgIdx];
-   const imgs=[encodeSliceFromImg(src.img,s.natW,s.srcY,s.srcH,s.targetW,s.dstH,0.78)];
+   const imgs=[encodeSliceFromImg(src.img,s.natW,s.srcY,s.srcH,s.targetW,s.dstH,SCAN_QUALITY)];
    try{
     return await postScanRequest(token,imgs,{partIndex:pIdx,partCount:pCount,hasCleanCut:s.cleanStart,previousTail:prevTail});
    }catch(err){
-    const retryable=err?.name==='AbortError'||err?.httpStatus===413||err?.httpStatus>=500||/failed to fetch|networkerror|load failed/i.test(err?.message||'');
-    if(!retryable)throw err;
-    const cw=Math.min(860,s.targetW);
+    if(!isRetryableScanErr(err))throw err;
+    const cw=Math.min(760,s.targetW);
     const ch=Math.max(1,Math.round(s.dstH*(cw/s.targetW)));
-    const compact=[encodeSliceFromImg(src.img,s.natW,s.srcY,s.srcH,cw,ch,0.64)];
+    const compact=[encodeSliceFromImg(src.img,s.natW,s.srcY,s.srcH,cw,ch,0.6)];
     return await postScanRequest(token,compact,{partIndex:pIdx,partCount:pCount,hasCleanCut:s.cleanStart,previousTail:prevTail});
    }
   };
 
-  for(let bi=0;bi<totalBatches;bi++){
+  const runBatch=async bi=>{
    const batch=batches[bi];
    const partNum=bi+1;
-   setScanProg(10+(bi/totalBatches)*86);
-   $('scanMsg').textContent=totalBatches>1
-    ?`Reading part ${partNum} of ${totalBatches}...`
-    :'Reading chords & lyrics...';
-   const prevTail=bi>0?getPreviousTail(mergedText):'';
    const encoded=batch.map(s=>{
     const src=loaded[s.imgIdx];
-    return encodeSliceFromImg(src.img,s.natW,s.srcY,s.srcH,s.targetW,s.dstH,0.78);
+    return encodeSliceFromImg(src.img,s.natW,s.srcY,s.srcH,s.targetW,s.dstH,SCAN_QUALITY);
    });
    try{
     const partData=await postScanRequest(token,encoded,{
      partIndex:partNum,
      partCount:totalBatches,
-     hasCleanCut:batch[0].cleanStart,
-     previousTail:prevTail
+     hasCleanCut:batch[0].cleanStart
     });
-    if(!mergedTitle&&partData.title)mergedTitle=partData.title;
-    if(!mergedArtist&&partData.artist)mergedArtist=partData.artist;
-    mergedText=mergeChordSheetParts(mergedText,partData.text,batch[0].cleanStart);
+    results[bi]={title:partData.title||'',artist:partData.artist||'',text:partData.text||'',cleanStart:batch[0].cleanStart};
    }catch(batchErr){
-    const retryable=batchErr?.name==='AbortError'||batchErr?.httpStatus===413||batchErr?.httpStatus>=500||/failed to fetch|networkerror|load failed/i.test(batchErr?.message||'');
-    if(!retryable)throw batchErr;
+    if(!isRetryableScanErr(batchErr))throw batchErr;
     // Retry this batch one strip at a time with smaller fallback compression
-    $('scanMsg').textContent=totalBatches>1
-     ?`Retrying part ${partNum} of ${totalBatches} in smaller slices...`
-     :'Retrying with a sharper compact copy...';
+    let subTitle='',subArtist='',subText='';
     for(let si=0;si<batch.length;si++){
      const s=batch[si];
-     const subTail=(bi>0||si>0)?getPreviousTail(mergedText):'';
+     const subTail=si>0?getPreviousTail(subText):'';
      const subPartNum=(bi===0&&si===0)?1:Math.max(2,partNum);
      const subPartCount=Math.max(totalBatches,subPartNum);
      const subData=await runSingleStrip(s,subPartNum,subPartCount,subTail);
-     if(!mergedTitle&&subData.title)mergedTitle=subData.title;
-     if(!mergedArtist&&subData.artist)mergedArtist=subData.artist;
-     mergedText=mergeChordSheetParts(mergedText,subData.text,s.cleanStart);
+     if(!subTitle&&subData.title)subTitle=subData.title;
+     if(!subArtist&&subData.artist)subArtist=subData.artist;
+     subText=mergeChordSheetParts(subText,subData.text,s.cleanStart);
     }
+    results[bi]={title:subTitle,artist:subArtist,text:subText,cleanStart:batch[0].cleanStart};
    }
+   completedBatches++;
+   setScanProg(12+(completedBatches/totalBatches)*84);
+   $('scanMsg').textContent=totalBatches>1
+    ?`Read ${completedBatches} of ${totalBatches} parts...`
+    :'Finishing up...';
+  };
+
+  $('scanMsg').textContent=totalBatches>1
+   ?`Reading ${totalBatches} parts in parallel...`
+   :'Reading chords & lyrics...';
+  setScanProg(12);
+
+  // Run up to SCAN_CONCURRENCY batches concurrently, then stitch in exact reading order
+  let nextIdx=0;
+  const workerCount=Math.min(SCAN_CONCURRENCY,totalBatches);
+  await Promise.all(Array.from({length:workerCount},async()=>{
+   while(nextIdx<totalBatches){
+    const bi=nextIdx++;
+    await runBatch(bi);
+   }
+  }));
+
+  let mergedTitle='',mergedArtist='',mergedText='';
+  for(let bi=0;bi<totalBatches;bi++){
+   const r=results[bi];
+   if(!r)continue;
+   if(!mergedTitle&&r.title)mergedTitle=r.title;
+   if(!mergedArtist&&r.artist)mergedArtist=r.artist;
+   mergedText=mergeChordSheetParts(mergedText,r.text,r.cleanStart);
   }
   if(!mergedTitle&&!mergedText.trim()){
    throw new Error('No lyrics or chords were found in the image. Try a closer, clearer screenshot.');
