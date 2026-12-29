@@ -185,7 +185,7 @@ Rules:
 - Ignore phone/app UI, clocks, icons, ads, Key/Capo/Tuning labels, chord diagrams, buttons, comments, watermarks, page numbers.
 - Keep section labels on their own line ([Intro], [Verse 1], [Pre-Chorus], [Chorus], [Interlude], [Instrumental], [Bridge], [Tag], [Outro]) with one blank line between sections.
 - Preserve instrumental/intro/interlude chord lines verbatim, including repeat markers (e.g., "Em G x4").
-- Place each chord line directly above its lyric line using ASCII spaces so chords align over the exact syllable. Keep exact chord symbols (e.g., F#m7, D/F#, Cadd9, Bb), separated by at least one space.
+- CRITICAL ALIGNMENT: Place each chord line directly above its lyric line using exact ASCII spaces so every chord starts at the SAME character column as the exact word or syllable it sits over in the image (including leading spaces for mid-line chords). Keep exact chord symbols (e.g., F#m7, D/F#, Cadd9, Bb), separated by at least one space.
 - Merge multiple strips in reading order without duplicating overlap. For continuation parts, return title:"" and artist:"" unless visible at top; return empty strings if only blank space/ads/diagrams remain.
 - Output JSON only.`;
 
@@ -284,8 +284,8 @@ function buildScanPrompt({ imageCount, partIndex, partCount, hasCleanCut, previo
     : 'Transcribe this song chord sheet image. Return the JSON object with title, artist, and monospace-aligned chord sheet text.';
 }
 
-async function callGeminiScan(ai, inputParts, { mode = 'standard', isContinuation = false, allowQuotaRetry = false } = {}) {
-  const model = mode === 'fast' ? 'gemini-3.5-flash-lite' : 'gemini-helium';
+async function callGeminiScan(ai, inputParts, { isContinuation = false, allowQuotaRetry = false } = {}) {
+  const model = 'gemini-helium';
   const maxAttempts = allowQuotaRetry ? 3 : 2;
   let interaction;
   let lastErr;
@@ -295,7 +295,7 @@ async function callGeminiScan(ai, inputParts, { mode = 'standard', isContinuatio
         model,
         system_instruction: SCAN_SYSTEM_INSTRUCTION,
         input: inputParts,
-        generation_config: { thinking_level: 'minimal' },
+        generation_config: { thinking_level: 'low' },
         store: false,
         response_format: {
           type: 'text',
@@ -330,7 +330,7 @@ async function callGeminiScan(ai, inputParts, { mode = 'standard', isContinuatio
       return { ok: false, status: 502, error: 'The Gemini API key is invalid or missing permissions. Check Settings > Secrets.' };
     }
     if (/RESOURCE_EXHAUSTED|\b429\b/i.test(msg)) {
-      return { ok: false, status: 429, error: 'Scanning quota reached for now. Wait a minute or switch to Fast mode, then try again.' };
+      return { ok: false, status: 429, error: 'Scanning quota reached for now. Please wait a minute and try again.' };
     }
     return { ok: false, status: 502, error: 'Could not read the photo right now. Please try again.' };
   }
@@ -433,7 +433,6 @@ async function processScanJob(job, ai, images, cleanStarts) {
       });
       const inputParts = [...batch.imgs, { type: 'text', text: promptText }];
       const out = await callGeminiScan(ai, inputParts, {
-        mode: job.mode,
         isContinuation,
         allowQuotaRetry: true
       });
@@ -496,7 +495,6 @@ app.post('/api/scan-jobs', express.json({ limit: '24mb' }), async (req, res) => 
       return res.status(validated.status).json({ error: validated.error });
     }
 
-    const mode = req.body?.mode === 'fast' ? 'fast' : 'standard';
     const rawClean = Array.isArray(req.body?.cleanStarts) ? req.body.cleanStarts : [];
     const cleanStarts = validated.images.map((_, idx) => rawClean[idx] !== false);
 
@@ -506,7 +504,7 @@ app.post('/api/scan-jobs', express.json({ limit: '24mb' }), async (req, res) => 
       id: crypto.randomUUID(),
       uid: authCheck.uid,
       status: 'processing',
-      mode,
+      mode: 'standard',
       totalBatches,
       doneBatches: 0,
       message: totalBatches > 1 ? `Scanning part 1 of ${totalBatches} in background...` : 'Scanning in background...',
@@ -596,7 +594,6 @@ app.post('/api/scan-song', express.json({ limit: '18mb' }), async (req, res) => 
     const isContinuation = partCount > 1 && partIndex > 1;
     const previousTail = cleanText(req.body?.previousTail, 1500).trimEnd();
     const hasCleanCut = Boolean(req.body?.hasCleanCut);
-    const mode = req.body?.mode === 'fast' ? 'fast' : 'standard';
 
     const promptText = buildScanPrompt({
       imageCount: validated.images.length,
@@ -607,7 +604,6 @@ app.post('/api/scan-song', express.json({ limit: '18mb' }), async (req, res) => 
     });
 
     const out = await callGeminiScan(ai, [...validated.images, { type: 'text', text: promptText }], {
-      mode,
       isContinuation,
       allowQuotaRetry: false
     });

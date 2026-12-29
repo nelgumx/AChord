@@ -216,10 +216,6 @@ dialog#scandlg{width:min(660px,94vw);padding:22px;text-align:left}
 .scan-msg{font-size:.85rem;margin:10px 0 0;min-height:1.2em;color:var(--chord)}
 .scan-msg.info{color:var(--soft)}
 .scan-msg.ok{color:#2F8A55}
-.scan-mode{display:flex;align-items:center;gap:6px;margin:10px 0 0;font-size:.82rem;color:var(--soft)}
-.scan-mode button{padding:5px 11px;border-radius:999px;border:1px solid var(--line);background:var(--bg);color:var(--soft);font-size:.8rem;font-weight:600;cursor:pointer}
-.scan-mode button[aria-pressed="true"]{background:var(--chord);border-color:var(--chord);color:#17130F}
-:root[data-accent] .scan-mode button[aria-pressed="true"]{color:#fff}
 #scanBgChip{position:fixed;right:16px;bottom:max(16px,env(safe-area-inset-bottom));z-index:60;display:inline-flex;align-items:center;gap:8px;padding:10px 15px;border-radius:999px;border:1px solid var(--chord);background:var(--bar);color:var(--ink);font-size:.85rem;font-weight:700;box-shadow:0 8px 24px rgba(0,0,0,.28);cursor:pointer}
 #scanBgChip[hidden]{display:none!important}
 #scanBgChip .bg-dot{width:8px;height:8px;border-radius:999px;background:var(--chord);flex:none}
@@ -849,11 +845,6 @@ Continue with Google
  </label>
  <input id="scanFiles" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
  <div id="scanThumbs"></div>
- <div class="scan-mode" role="group" aria-label="Scan speed">
-  <span>Speed:</span>
-  <button type="button" id="scanModeStd" aria-pressed="true">Standard</button>
-  <button type="button" id="scanModeFast" aria-pressed="false">Fast</button>
- </div>
  <div class="scan-prog" id="scanProg" hidden><div class="scan-prog-bar" id="scanProgBar"></div></div>
  <div class="scan-msg info" id="scanMsg" role="status"></div>
  <div class="row" style="margin-top:14px">
@@ -3372,21 +3363,18 @@ $('reqListDlg').onclick=e=>{if(e.target===$('reqListDlg'))$('reqListDlg').close(
 // Scan song from photo dialog logic (optimized for long scrolling screenshots + background server jobs)
 var scanSelected=[]; // [{file, url, w, h, estStrips}]
 var scanBusy=false;
-var scanMode='standard'; // 'standard' | 'fast'
 var scanJobState=null; // {jobId, status, totalBatches, doneBatches, message, title, artist, text, error}
 var scanPollTimer=0;
 var scanJobReady=false;
 const SCAN_JOB_KEY='aechord_active_scan_job';
-const SCAN_MODE_KEY='aechord_scan_mode';
 const SCAN_MAX=6;
 const SCAN_MAX_STRIPS=12;
 const SCAN_BATCH_SIZE=6;
 const SCAN_SLICE_H=2200;
-const SCAN_TARGET_W=900;
-const SCAN_QUALITY=0.70;
+const SCAN_TARGET_W=1000;
+const SCAN_QUALITY=0.74;
 const SCAN_OVERLAP=180;
 const SCAN_ALLOWED=['image/jpeg','image/png','image/webp'];
-try{const savedMode=localStorage.getItem(SCAN_MODE_KEY);if(savedMode==='fast'||savedMode==='standard')scanMode=savedMode}catch(_){}
 function setScanProg(pct){
  const wrap=$('scanProg'),bar=$('scanProgBar');
  if(!wrap||!bar)return;
@@ -3475,11 +3463,6 @@ function showScanStep(review){
  $('scanPickStep').hidden=review;
  $('scanReviewStep').hidden=!review;
 }
-function syncScanModeUI(){
- const std=$('scanModeStd'),fast=$('scanModeFast');
- if(std)std.ariaPressed=String(scanMode!=='fast');
- if(fast)fast.ariaPressed=String(scanMode==='fast');
-}
 function updateScanBgChip(){
  const chip=$('scanBgChip'),txt=$('scanBgChipTxt');
  if(!chip||!txt)return;
@@ -3536,7 +3519,6 @@ function showScanReviewFromJob(job){
 }
 function openScanDialog(){
  if(!isAdmin()){openAuth('Sign in with an admin account to scan songs from photos.');return}
- syncScanModeUI();
  if(scanJobState&&scanJobState.status==='done'){
   showScanReviewFromJob(scanJobState);
   $('scandlg').showModal();
@@ -3862,9 +3844,6 @@ async function submitScanJobRequest(token,payload){
   clearTimeout(timer);
  }
 }
-$('scanModeStd').onclick=()=>{scanMode='standard';try{localStorage.setItem(SCAN_MODE_KEY,scanMode)}catch(_){}syncScanModeUI()};
-$('scanModeFast').onclick=()=>{scanMode='fast';try{localStorage.setItem(SCAN_MODE_KEY,scanMode)}catch(_){}syncScanModeUI()};
-syncScanModeUI();
 $('scanFiles').onchange=e=>{addScanFiles(e.target.files);e.target.value=''};
 const scanDrop=$('scanDrop');
 scanDrop.addEventListener('dragover',e=>{e.preventDefault();scanDrop.classList.add('drag')});
@@ -3917,11 +3896,11 @@ $('scanGo').onclick=async()=>{
 
   let job;
   try{
-   job=await submitScanJobRequest(token,{images:encodeAll(SCAN_TARGET_W,SCAN_QUALITY),cleanStarts,mode:scanMode});
+   job=await submitScanJobRequest(token,{images:encodeAll(SCAN_TARGET_W,SCAN_QUALITY),cleanStarts});
   }catch(err){
    if(err?.httpStatus===413||err?.name==='AbortError'){
     $('scanMsg').textContent='Compressing and uploading...';
-    job=await submitScanJobRequest(token,{images:encodeAll(760,0.58),cleanStarts,mode:scanMode});
+    job=await submitScanJobRequest(token,{images:encodeAll(840,0.62),cleanStarts});
    }else{
     throw err;
    }
