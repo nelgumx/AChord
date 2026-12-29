@@ -19,6 +19,13 @@ button[aria-pressed="true"]{background:var(--ink);color:var(--bg)}
 .icon-btn svg{width:17px;height:17px;display:block;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round;pointer-events:none}
 #pin .tool-row .icon-btn{width:30px;height:30px;min-width:30px;padding:0}
 #pin .tool-row .icon-btn svg{width:15px;height:15px}
+#editBar{display:flex;align-items:center;gap:8px;margin:8px 0 8px;padding:8px 10px;border:1px solid var(--line);border-radius:12px;background:var(--bar)}
+#editBar[hidden]{display:none!important}
+#editBar .edit-lbl{margin-right:auto;font-size:.84rem;font-weight:600;color:var(--soft)}
+#editBar button{font-size:.84rem;font-weight:600;padding:6px 14px;border-radius:999px}
+#editSaveBtn{background:var(--chord);border-color:var(--chord);color:#17130F;font-weight:700}
+:root[data-accent] #editSaveBtn{color:#fff}
+#editSaveBtn:disabled{opacity:.6;cursor:default}
 .icon-btn.is-armed{background:#D93838!important;border-color:#D93838!important;color:#fff!important}
 .icon-btn.is-danger:hover{border-color:rgba(217,56,56,.6);color:#D93838}
 .brand-word{color:var(--ink,#17130F);font-weight:700}
@@ -554,9 +561,12 @@ dialog#slidedlg.is-clear .sl-canvas,dialog#slidedlg.is-black .sl-canvas{opacity:
 @media(max-width:760px){
  .sl-edit-pane{position:absolute;left:0;right:0;bottom:0;top:auto;width:100%;max-height:62%;border-left:0;border-top:1px solid rgba(255,255,255,.2);box-shadow:0 -12px 32px rgba(0,0,0,.6)}
 }
-.sl-ed-head{display:flex;align-items:center;justify-content:space-between;padding:10px 14px;border-bottom:1px solid rgba(255,255,255,.12);flex:none}
+.sl-ed-head{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:10px 14px;border-bottom:1px solid rgba(255,255,255,.12);flex:none}
 .sl-ed-head strong{font-size:.9rem;font-weight:700}
-.sl-ed-head button{background:rgba(255,255,255,.1);color:#FAF6F0;border:1px solid rgba(255,255,255,.2);border-radius:8px;padding:4px 10px;font-size:.76rem}
+.sl-ed-acts{display:flex;align-items:center;gap:6px}
+.sl-ed-head button{background:rgba(255,255,255,.1);color:#FAF6F0;border:1px solid rgba(255,255,255,.2);border-radius:8px;padding:5px 11px;font-size:.78rem;font-weight:600;cursor:pointer}
+.sl-ed-head button.sl-ed-save{background:#FF9F05;border-color:#FF9F05;color:#17130F;font-weight:700}
+:root[data-accent] .sl-ed-head button.sl-ed-save{background:var(--chord);border-color:var(--chord);color:#fff}
 .sl-ed-scroll{flex:1;overflow-y:auto;padding:12px 14px 20px;display:flex;flex-direction:column;gap:14px}
 .sl-ed-sec{display:flex;flex-direction:column;gap:7px;padding-bottom:12px;border-bottom:1px solid rgba(255,255,255,.1)}
 .sl-ed-sec:last-child{border-bottom:0;padding-bottom:0}
@@ -583,6 +593,11 @@ dialog#slidedlg.is-clear .sl-canvas,dialog#slidedlg.is-black .sl-canvas{opacity:
 .sl-file-btn input{display:none}
 .sl-ctrls .sl-export-pptx{background:#FF9F05;border-color:#FF9F05;color:#17130F;font-weight:700}
 :root[data-accent] .sl-ctrls .sl-export-pptx{background:var(--chord);border-color:var(--chord);color:#fff}
+.sl-dl-wrap{position:relative;display:inline-flex}
+.sl-dl-menu{position:absolute;top:calc(100% + 6px);left:0;z-index:20;min-width:210px;max-width:calc(100vw - 24px);padding:5px;border-radius:12px;background:#1C1713;border:1px solid rgba(255,255,255,.18);box-shadow:0 12px 32px rgba(0,0,0,.45);display:flex;flex-direction:column;gap:2px}
+.sl-dl-menu[hidden]{display:none!important}
+.sl-dl-menu button{width:100%;text-align:left;background:none;border:0;border-radius:8px;padding:9px 11px;color:#FAF6F0;font-size:.82rem;font-weight:600;cursor:pointer;white-space:nowrap}
+.sl-dl-menu button:hover,.sl-dl-menu button:focus-visible{background:rgba(255,159,5,.18);color:#FFCE7A;outline:none}
 </style><script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script><script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.png?v=2">
@@ -619,7 +634,12 @@ dialog#slidedlg.is-clear .sl-canvas,dialog#slidedlg.is-black .sl-canvas{opacity:
 <div class="row">Tuning: E A D G B E</div>
 <div class="row"><button id="down">Transpose −</button><button id="up">Transpose +</button><button id="simple" aria-pressed="false">Simplify</button></div>
 <div id="shapes"></div>
-<div class="row"><button id="fit" aria-pressed="false">Autofit</button><button id="small">Text −</button><button id="big">Text +</button><button id="edit" class="icon-btn" aria-pressed="false" aria-label="Edit song" title="Edit song"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button><button id="share" class="icon-btn" aria-label="Copy song" title="Copy song"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div>
+<div class="row"><button id="fit" aria-pressed="false">Autofit</button><button id="small">Text −</button><button id="big">Text +</button><button id="edit" class="icon-btn" aria-pressed="false" aria-label="Edit song" title="Edit song"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 0 1 3 3L7 19l-4 1 1-4Z"/></svg></button><button id="editCancelIcon" class="icon-btn" hidden aria-label="Cancel editing" title="Cancel editing"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M18 6 6 18M6 6l12 12"/></svg></button><button id="share" class="icon-btn" aria-label="Copy song" title="Copy song"><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg></button></div>
+<div id="editBar" hidden>
+ <span class="edit-lbl">Editing song</span>
+ <button type="button" id="editCancelBtn">Cancel</button>
+ <button type="button" id="editSaveBtn">Save</button>
+</div>
 <pre id="view"></pre>
 <textarea id="src" hidden aria-label="Song text. Put chords on their own line above the words." spellcheck="false"></textarea>
 <section id="songBottom" aria-label="Song disclaimer, ratings, and comments">
@@ -836,14 +856,14 @@ Continue with Google
 </dialog>
 <dialog id="scandlg" aria-labelledby="scanH">
 <h2 id="scanH">Scan Song from Photo</h2>
-<p class="scan-sub">Upload a chord-sheet screenshot, scrolling tab, or photo to extract title, artist, lyrics, and chords.</p>
+<p class="scan-sub">Upload one chord-sheet screenshot (short or full scrolling) or photo to extract title, artist, lyrics, and chords.</p>
 <div id="scanPickStep">
  <label class="scan-drop" id="scanDrop" for="scanFiles">
   <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l2-3h6l2 3h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2z"/><circle cx="12" cy="13" r="3.5"/></svg>
-  <strong>Choose photo(s)</strong>
-  <span>JPEG, PNG, or WebP · Up to 6 images (full long scrolling screenshots auto-sliced cleanly)</span>
+  <strong>Choose screenshot</strong>
+  <span>JPEG, PNG, or WebP · 1 short or long scrolling screenshot</span>
  </label>
- <input id="scanFiles" type="file" accept="image/jpeg,image/png,image/webp" multiple hidden>
+ <input id="scanFiles" type="file" accept="image/jpeg,image/png,image/webp" hidden>
  <div id="scanThumbs"></div>
  <div class="scan-prog" id="scanProg" hidden><div class="scan-prog-bar" id="scanProgBar"></div></div>
  <div class="scan-msg info" id="scanMsg" role="status"></div>
@@ -908,8 +928,13 @@ Continue with Google
    <button type="button" id="slClear" aria-pressed="false" title="Clear text (C)">Clear</button>
    <button type="button" id="slBlank" aria-pressed="false" title="Black screen (B)">Blank</button>
    <button type="button" id="slGridBtn" aria-pressed="false" title="All slides (G)">Slides</button>
-   <button type="button" id="slPdf" title="Download 16:9 Slides PDF">PDF</button>
-   <button type="button" id="slPptx" class="sl-export-pptx" title="Download PowerPoint (.pptx)">PPTX</button>
+   <div class="sl-dl-wrap" id="slDlWrap">
+    <button type="button" id="slDlBtn" class="sl-export-pptx" aria-haspopup="menu" aria-expanded="false" title="Download slides">Download ▾</button>
+    <div class="sl-dl-menu" id="slDlMenu" role="menu" hidden>
+     <button type="button" role="menuitem" id="slPdf">Download as PDF</button>
+     <button type="button" role="menuitem" id="slPptx">Download as PowerPoint (.pptx)</button>
+    </div>
+   </div>
    <button type="button" id="slFs" title="Fullscreen (F)">Fullscreen</button>
    <button type="button" id="slExit" title="Exit slideshow (Esc)">Exit</button>
   </div>
@@ -923,7 +948,7 @@ Continue with Google
    <button type="button" class="sl-zone next" id="slZoneNext" aria-label="Next slide"></button>
   </div>
   <aside class="sl-edit-pane" id="slEditPane" hidden aria-label="Edit slide">
-   <div class="sl-ed-head"><strong>Edit Slide</strong><button type="button" id="slEditClose">Done</button></div>
+   <div class="sl-ed-head"><strong>Edit Slide</strong><div class="sl-ed-acts"><button type="button" id="slEditCancel">Cancel</button><button type="button" id="slEditSave" class="sl-ed-save">Save</button></div></div>
    <div class="sl-ed-scroll">
     <div class="sl-ed-sec">
      <p class="sl-ed-lbl">Slide Text</p>
@@ -1496,6 +1521,8 @@ function load(){
  syncHeaderEditable(false);
  $('src').value=s.text||'';
  $('edit').hidden=!isAdmin()||!!s.isStarter;
+ const ec=$('editCancelIcon');if(ec)ec.hidden=true;
+ const ebar=$('editBar');if(ebar)ebar.hidden=true;
  const delB=$('delSong');if(delB)delB.hidden=!isAdmin()||!!s.isStarter;
  document.querySelectorAll('#list .item').forEach(el=>{
   const btn=el.querySelector('[data-a="open"]');
@@ -1510,26 +1537,80 @@ const ICON_DONE='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6 9 17
 const ICON_PRINT='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9V2h12v7M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2"/><rect x="6" y="14" width="12" height="8"/></svg>';
 const ICON_DEL='<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 6h18M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6M10 11v6M14 11v6"/></svg>';
 const ICON_COPY='<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>';
-function editing(on){
- if(on&&!isAdmin()){toast('Only admins can edit songs');return}
- if(on&&songs[cur]?.isStarter){toast('Publish starter songs first to edit them');return}
- if(!on)flushSongSave();
+var editDraft=null; // {id, title, artist, text, semis}
+function setEditChrome(on){
  const eb=$('edit');
  eb.ariaPressed=String(on);
  eb.innerHTML=on?ICON_DONE:ICON_EDIT;
- eb.ariaLabel=on?'Done editing':'Edit song';
- eb.title=on?'Done editing':'Edit song';
+ eb.ariaLabel=on?'Save changes':'Edit song';
+ eb.title=on?'Save changes':'Edit song';
+ const ec=$('editCancelIcon');if(ec)ec.hidden=!on;
+ const ebar=$('editBar');if(ebar)ebar.hidden=!on;
  $('src').hidden=!on;$('view').hidden=on;
  const sb=$('songBottom');if(sb)sb.hidden=on;
  syncHeaderEditable(on);
- if(on){ // bake the transpose into the text before editing
-  if(semis){songs[cur].text=songs[cur].text.split('\n').map(transposeChordLine).join('\n');semis=0;queueSongSave(songs[cur])}
-  $('src').value=songs[cur].text}else render();
 }
-$('edit').onclick=()=>editing($('src').hidden);
-$('src').oninput=()=>{if(!isAdmin()||songs[cur]?.isStarter)return;songs[cur].text=$('src').value;queueSongSave(songs[cur])};
-for(const k of ['title','artist'])$(k).oninput=()=>{if(!isAdmin()||songs[cur]?.isStarter||$('src').hidden)return;songs[cur][k]=$(k).value;if(k==='title')$('songs').options[cur].text=$(k).value||'Untitled';syncHeaderText();queueSongSave(songs[cur])};
-$('songs').onchange=()=>{flushSongSave();cur=+$('songs').value;editing(false);load()};
+function editing(on,commit=false){
+ if(on){
+  if(!isAdmin()){toast('Only admins can edit songs');return}
+  if(songs[cur]?.isStarter){toast('Publish starter songs first to edit them');return}
+  const s=songs[cur];if(!s)return;
+  editDraft={id:s.id,title:s.title||'',artist:s.artist||'',text:s.text||'',semis};
+  $('title').value=editDraft.title;
+  $('artist').value=editDraft.artist;
+  // Preview transposed chords in the editor without overwriting the saved song until Save is tapped
+  $('src').value=semis?editDraft.text.split('\n').map(transposeChordLine).join('\n'):editDraft.text;
+  setEditChrome(true);
+  return;
+ }
+ const draft=editDraft;
+ editDraft=null;
+ const s=songs[cur];
+ if(commit&&draft&&s&&s.id===draft.id&&isAdmin()&&!s.isStarter){
+  const nextTitle=$('title').value;
+  const nextArtist=$('artist').value;
+  const nextText=$('src').value;
+  const changed=nextTitle!==draft.title||nextArtist!==draft.artist||nextText!==draft.text||draft.semis!==0;
+  s.title=nextTitle;
+  s.artist=nextArtist;
+  s.text=nextText;
+  semis=0;
+  if($('songs').options[cur])$('songs').options[cur].text=nextTitle||'Untitled';
+  setEditChrome(false);
+  render();
+  if(changed){
+   if(dirtySongId===s.id){clearTimeout(saveTimer);saveTimer=0;dirtySongId=null}
+   window.aeCloud?.updateSong(s.id,{title:s.title,artist:s.artist,text:s.text})
+    .then(()=>toast('Changes saved',1800))
+    .catch(err=>{console.error(err);toast('Could not save changes')});
+  }
+  return;
+ }
+ // Cancel / discard unsaved edits and restore original snapshot
+ if(draft&&s&&s.id===draft.id){
+  if(dirtySongId===s.id){clearTimeout(saveTimer);saveTimer=0;dirtySongId=null}
+  const hadEdits=$('title').value!==draft.title||$('artist').value!==draft.artist||$('src').value!==(draft.semis?draft.text.split('\n').map(transposeChordLine).join('\n'):draft.text);
+  s.title=draft.title;
+  s.artist=draft.artist;
+  s.text=draft.text;
+  semis=draft.semis;
+  $('title').value=draft.title;
+  $('artist').value=draft.artist;
+  $('src').value=draft.text;
+  if($('songs').options[cur])$('songs').options[cur].text=draft.title||'Untitled';
+  setEditChrome(false);
+  render();
+  if(hadEdits)toast('Changes discarded',1800);
+  return;
+ }
+ setEditChrome(false);
+ render();
+}
+$('edit').onclick=()=>{if($('src').hidden)editing(true);else editing(false,true)};
+$('editSaveBtn').onclick=()=>editing(false,true);
+$('editCancelBtn').onclick=()=>editing(false,false);
+$('editCancelIcon').onclick=()=>editing(false,false);
+$('songs').onchange=()=>{editing(false,false);cur=+$('songs').value;load()};
 $('new').onclick=async()=>{
  if(!isAdmin()){openAuth('Sign in with an admin account to add songs.');return}
  if(!window.aeCloud)return;
@@ -1722,7 +1803,7 @@ function list(){
 }
 function page(song){
  if(scroll)$('play').onclick();
- if(!song)flushSongSave();
+ if(!song){if(editDraft)editing(false,false);else flushSongSave()}
  if(isDesk()){
   $('lib').hidden=false;mainEl.hidden=false;document.querySelector('footer').hidden=false;
   if(song){mainEl.scrollTop=0;load()}else{menu=null;list()}
@@ -2514,8 +2595,9 @@ function slideStep(delta){
 }
 async function exportSlidesPdf(){
  if(!window.jspdf){toast('PDF generator not ready yet.');return}
- const btn=$('slPdf'),orig=btn.textContent;
- btn.textContent='Saving...';
+ const btn=$('slDlBtn'),orig=btn.textContent;
+ btn.textContent='Saving PDF...';
+ btn.disabled=true;
  try{
   const doc=new window.jspdf.jsPDF({orientation:'landscape',unit:'pt',format:[960,540]});
   const clean=t=>String(t||'').replace(/[\u2018\u2019]/g,"'").replace(/[\u201c\u201d]/g,'"');
@@ -2593,12 +2675,14 @@ async function exportSlidesPdf(){
   console.error(err);toast('Could not export slides PDF');
  }finally{
   btn.textContent=orig;
+  btn.disabled=false;
  }
 }
 async function exportSlidesPptx(){
  if(!window.PptxGenJS){toast('PowerPoint exporter is still loading. Try again in a moment.');return}
- const btn=$('slPptx'),orig=btn.textContent;
- btn.textContent='Saving...';
+ const btn=$('slDlBtn'),orig=btn.textContent;
+ btn.textContent='Saving PPTX...';
+ btn.disabled=true;
  try{
   const pptx=new window.PptxGenJS();
   pptx.layout='LAYOUT_16x9';
@@ -2710,6 +2794,7 @@ async function exportSlidesPptx(){
   console.error(err);toast('Could not export PowerPoint file');
  }finally{
   btn.textContent=orig;
+  btn.disabled=false;
  }
 }
 // Build color swatches in editor
@@ -2732,8 +2817,48 @@ function initSlideSwatches(){
 }
 initSlideSwatches();
 // Editor bindings
-$('slEditBtn').onclick=()=>{slideState.edit=!slideState.edit;slideState.grid=false;renderCurrentSlide()};
-$('slEditClose').onclick=()=>{slideState.edit=false;renderCurrentSlide()};
+var slideEditSnapshot=null;
+function openSlideEditor(){
+ slideEditSnapshot={slides:slideState.slides.map(cloneSlide),idx:slideState.idx};
+ slideState.edit=true;
+ slideState.grid=false;
+ renderCurrentSlide();
+}
+function closeSlideEditor(saveChanges){
+ if(!saveChanges&&slideEditSnapshot){
+  slideState.slides=slideEditSnapshot.slides;
+  slideState.idx=Math.max(0,Math.min(slideEditSnapshot.idx,slideState.slides.length-1));
+  toast('Slide changes discarded',1600);
+ }else if(saveChanges&&slideEditSnapshot){
+  toast('Slide changes saved',1600);
+ }
+ slideEditSnapshot=null;
+ slideState.edit=false;
+ renderCurrentSlide();
+}
+function setSlideDlMenu(open){
+ const menu=$('slDlMenu'),btn=$('slDlBtn');
+ if(!menu||!btn)return;
+ menu.hidden=!open;
+ btn.setAttribute('aria-expanded',String(open));
+ if(open){
+  menu.style.left='0';
+  menu.style.right='auto';
+  const r=menu.getBoundingClientRect();
+  if(r.right>window.innerWidth-10){
+   menu.style.left='auto';
+   menu.style.right='0';
+  }
+ }
+}
+$('slEditBtn').onclick=()=>{if(slideState.edit)closeSlideEditor(true);else openSlideEditor()};
+$('slEditSave').onclick=()=>closeSlideEditor(true);
+$('slEditCancel').onclick=()=>closeSlideEditor(false);
+$('slDlBtn').onclick=e=>{e.stopPropagation();setSlideDlMenu($('slDlMenu').hidden)};
+document.addEventListener('click',e=>{
+ const wrap=$('slDlWrap'),menu=$('slDlMenu');
+ if(menu&&!menu.hidden&&wrap&&!wrap.contains(e.target))setSlideDlMenu(false);
+});
 $('slEdTitle').oninput=e=>{const s=slideState.slides[slideState.idx];if(!s)return;s.songTitle=e.target.value;$('slSong').textContent=s.songTitle||'Untitled';renderSlideStageOnly()};
 $('slEdArtist').oninput=e=>{const s=slideState.slides[slideState.idx];if(!s)return;s.artist=e.target.value;renderSlideStageOnly()};
 $('slEdSec').oninput=e=>{const s=slideState.slides[slideState.idx];if(!s)return;s.section=e.target.value;$('slSec').textContent=s.section;renderSlideStageOnly()};
@@ -2820,18 +2945,19 @@ $('slLines').onchange=e=>{slideState.linesPerSlide=+e.target.value;try{localStor
 $('slChords').onclick=()=>{slideState.chords=!slideState.chords;try{localStorage.setItem('aechord-slide-chords',slideState.chords?'1':'0')}catch(_){}rebuildSlides(true);renderCurrentSlide()};
 $('slClear').onclick=()=>{slideState.clear=!slideState.clear;renderCurrentSlide()};
 $('slBlank').onclick=()=>{slideState.blank=!slideState.blank;renderCurrentSlide()};
-$('slGridBtn').onclick=()=>{slideState.grid=!slideState.grid;if(slideState.grid)slideState.edit=false;renderCurrentSlide()};
+$('slGridBtn').onclick=()=>{setSlideDlMenu(false);slideState.grid=!slideState.grid;if(slideState.grid){slideEditSnapshot=null;slideState.edit=false}renderCurrentSlide()};
 $('slGridClose').onclick=()=>{slideState.grid=false;renderCurrentSlide()};
-$('slPdf').onclick=exportSlidesPdf;
-$('slPptx').onclick=exportSlidesPptx;
+$('slPdf').onclick=()=>{setSlideDlMenu(false);exportSlidesPdf()};
+$('slPptx').onclick=()=>{setSlideDlMenu(false);exportSlidesPptx()};
 $('slFs').onclick=()=>{
+ setSlideDlMenu(false);
  const dlg=$('slidedlg');
  if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});
  else if(dlg.requestFullscreen)dlg.requestFullscreen().catch(()=>{});
 };
-$('slExit').onclick=()=>{if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});$('slidedlg').close()};
-$('slidedlg').addEventListener('close',()=>{if(document.fullscreenElement)document.exitFullscreen().catch(()=>{})});
-window.addEventListener('resize',()=>{if($('slidedlg').open)renderSlideStageOnly()});
+$('slExit').onclick=()=>{setSlideDlMenu(false);if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});$('slidedlg').close()};
+$('slidedlg').addEventListener('close',()=>{setSlideDlMenu(false);slideEditSnapshot=null;if(document.fullscreenElement)document.exitFullscreen().catch(()=>{})});
+window.addEventListener('resize',()=>{if($('slidedlg').open){setSlideDlMenu(false);renderSlideStageOnly()}});
 let slTouchX=0,slTouchY=0;
 $('slStage').addEventListener('touchstart',e=>{slTouchX=e.touches[0].clientX;slTouchY=e.touches[0].clientY},{passive:true});
 $('slStage').addEventListener('touchend',e=>{
@@ -2848,11 +2974,12 @@ document.addEventListener('keydown',e=>{
  else if(e.key==='b'||e.key==='B'){slideState.blank=!slideState.blank;renderCurrentSlide()}
  else if(e.key==='c'||e.key==='C'){slideState.clear=!slideState.clear;renderCurrentSlide()}
  else if(e.key==='k'||e.key==='K'){$('slChords').click()}
- else if(e.key==='e'||e.key==='E'){slideState.edit=!slideState.edit;slideState.grid=false;renderCurrentSlide()}
- else if(e.key==='g'||e.key==='G'){slideState.grid=!slideState.grid;if(slideState.grid)slideState.edit=false;renderCurrentSlide()}
+ else if(e.key==='e'||e.key==='E'){if(slideState.edit)closeSlideEditor(true);else openSlideEditor()}
+ else if(e.key==='g'||e.key==='G'){slideState.grid=!slideState.grid;if(slideState.grid){slideEditSnapshot=null;slideState.edit=false}renderCurrentSlide()}
  else if(e.key==='f'||e.key==='F'){$('slFs').click()}
+ else if(e.key==='Escape'&&!$('slDlMenu').hidden){e.preventDefault();setSlideDlMenu(false)}
  else if(e.key==='Escape'&&slideState.grid){e.preventDefault();slideState.grid=false;renderCurrentSlide()}
- else if(e.key==='Escape'&&slideState.edit){e.preventDefault();slideState.edit=false;renderCurrentSlide()}
+ else if(e.key==='Escape'&&slideState.edit){e.preventDefault();closeSlideEditor(false)}
 });
 const teeth=[];
 for(let i=0;i<8;i++)for(const [deg,r] of [[-15,8],[-10,10.8],[10,10.8],[15,8]]){const a=(i*45+deg)*Math.PI/180;teeth.push((12+r*Math.cos(a)).toFixed(2)+' '+(12+r*Math.sin(a)).toFixed(2))}
@@ -2898,7 +3025,7 @@ const rail=document.createElement('aside');rail.id='rail';rail.setAttribute('ari
 const railHead=document.createElement('div');railHead.id='railHead';
 railHead.innerHTML='<span>Chord shapes</span><small id="railInstr">Guitar</small>';
 rail.append(railHead);
-sheetPane.append($('view'),$('src'),$('songBottom'));
+sheetPane.append($('editBar'),$('view'),$('src'),$('songBottom'));
 stage.append(sheetPane,rail);
 pin.after(stage);
 function syncLayoutMode(){
@@ -3367,7 +3494,7 @@ var scanJobState=null; // {jobId, status, totalBatches, doneBatches, message, ti
 var scanPollTimer=0;
 var scanJobReady=false;
 const SCAN_JOB_KEY='aechord_active_scan_job';
-const SCAN_MAX=6;
+const SCAN_MAX=1;
 const SCAN_MAX_STRIPS=12;
 const SCAN_BATCH_SIZE=6;
 const SCAN_SLICE_H=2200;
@@ -3389,27 +3516,35 @@ function estimateStrips(w,h){
  if(sh<=SCAN_SLICE_H*1.2&&sh/tw<=2.3)return 1;
  return Math.min(SCAN_MAX_STRIPS,Math.max(2,Math.ceil(sh/(SCAN_SLICE_H-60))));
 }
-function updateScanHint(skipped=0){
+function updateScanHint(skipped=0,extraIgnored=false){
  const msg=$('scanMsg');
  if(!msg||scanBusy)return;
- if(skipped){
+ if(skipped&&!scanSelected.length){
   msg.className='scan-msg';
-  msg.textContent='Skipped unsupported file(s). Use JPEG, PNG, or WebP images.';
+  msg.textContent='Unsupported file. Use a JPEG, PNG, or WebP screenshot.';
   return;
  }
- const totalEst=scanSelected.reduce((n,i)=>n+(i.estStrips||1),0);
- const hasLong=scanSelected.some(i=>(i.estStrips||1)>1);
- msg.className='scan-msg info';
- if(hasLong){
-  const batches=Math.ceil(Math.min(totalEst,SCAN_MAX_STRIPS)/SCAN_BATCH_SIZE);
-  msg.textContent=batches===1
-   ?'Long screenshot detected — packed into 1 request to save quota & run in background.'
-   :`Long screenshot detected — ${batches} parts, runs in background after upload.`;
- }else if(scanSelected.length>=SCAN_MAX){
-  msg.textContent='Maximum of 6 photos selected.';
- }else{
+ if(!scanSelected.length){
+  msg.className='scan-msg info';
   msg.textContent='';
+  return;
  }
+ const item=scanSelected[0];
+ const est=item.estStrips||1;
+ const batches=Math.ceil(Math.min(est,SCAN_MAX_STRIPS)/SCAN_BATCH_SIZE);
+ msg.className='scan-msg info';
+ let text='';
+ if(est>1){
+  text=batches===1
+   ?`Long screenshot detected — auto-sliced into ${est} strips (1 request to save quota).`
+   :`Long screenshot detected — ${est} strips packed into ${batches} parts, runs in background.`;
+ }else if(item.w&&item.h){
+  text='Short screenshot ready — scans in 1 request.';
+ }
+ if(extraIgnored){
+  text=(text?text+' ':'')+'Only 1 screenshot is scanned at a time — kept the first image.';
+ }
+ msg.textContent=text;
 }
 function clearScanThumbs(){
  for(const item of scanSelected){try{URL.revokeObjectURL(item.url)}catch(e){}}
@@ -3420,15 +3555,15 @@ function clearScanThumbs(){
 function renderScanThumbs(){
  const wrap=$('scanThumbs');if(!wrap)return;
  wrap.innerHTML='';
- scanSelected.forEach((item,idx)=>{
+ scanSelected.forEach((item)=>{
   const box=document.createElement('div');box.className='scan-thumb';
-  const img=document.createElement('img');img.src=item.url;img.alt='Selected chord sheet '+(idx+1);
-  if((item.estStrips||1)>1){
-   const tag=document.createElement('span');tag.className='scan-tag';tag.textContent='Long';
+  const img=document.createElement('img');img.src=item.url;img.alt='Selected chord sheet screenshot';
+  if(item.w&&item.h){
+   const tag=document.createElement('span');tag.className='scan-tag';tag.textContent=(item.estStrips||1)>1?'Long':'Short';
    box.append(tag);
   }
-  const rm=document.createElement('button');rm.type='button';rm.textContent='×';rm.ariaLabel='Remove photo '+(idx+1);
-  rm.onclick=()=>{if(scanBusy)return;try{URL.revokeObjectURL(item.url)}catch(e){}scanSelected.splice(idx,1);renderScanThumbs();updateScanHint()};
+  const rm=document.createElement('button');rm.type='button';rm.textContent='×';rm.ariaLabel='Remove screenshot';
+  rm.onclick=()=>{if(scanBusy)return;clearScanThumbs();updateScanHint()};
   box.append(img,rm);
   wrap.append(box);
  });
@@ -3436,28 +3571,32 @@ function renderScanThumbs(){
 }
 function addScanFiles(fileList){
  const incoming=[...fileList||[]];
- let skipped=0;
- const added=[];
+ let skipped=0,validCount=0,chosen=null;
  for(const f of incoming){
   if(!SCAN_ALLOWED.includes(f.type)){skipped++;continue}
-  if(scanSelected.length>=SCAN_MAX)break;
-  const item={file:f,url:URL.createObjectURL(f),w:0,h:0,estStrips:1};
-  scanSelected.push(item);
-  added.push(item);
+  validCount++;
+  if(!chosen)chosen=f;
  }
- updateScanHint(skipped);
+ const extraIgnored=validCount>1;
+ if(!chosen){
+  updateScanHint(skipped,false);
+  return;
+ }
+ // Always keep only 1 screenshot — replacing any previous selection cleanly
+ for(const old of scanSelected){try{URL.revokeObjectURL(old.url)}catch(e){}}
+ const item={file:chosen,url:URL.createObjectURL(chosen),w:0,h:0,estStrips:1};
+ scanSelected=[item];
+ updateScanHint(0,extraIgnored);
  renderScanThumbs();
- // Inspect image dimensions asynchronously to flag long scrolling screenshots
- added.forEach(item=>{
-  loadImageFromFile(item.file).then(img=>{
-   if(!scanSelected.includes(item))return;
-   item.w=img.naturalWidth||img.width||0;
-   item.h=img.naturalHeight||img.height||0;
-   item.estStrips=estimateStrips(item.w,item.h);
-   renderScanThumbs();
-   updateScanHint(skipped);
-  }).catch(()=>{});
- });
+ // Inspect image dimensions asynchronously to optimize for short vs long scrolling screenshots
+ loadImageFromFile(item.file).then(img=>{
+  if(!scanSelected.includes(item))return;
+  item.w=img.naturalWidth||img.width||0;
+  item.h=img.naturalHeight||img.height||0;
+  item.estStrips=estimateStrips(item.w,item.h);
+  renderScanThumbs();
+  updateScanHint(0,extraIgnored);
+ }).catch(()=>{});
 }
 function showScanStep(review){
  $('scanPickStep').hidden=review;
@@ -3891,12 +4030,13 @@ $('scanGo').onclick=async()=>{
    return encodeSliceFromImg(src.img,s.natW,s.srcY,s.srcH,w,h,qual);
   });
   const cleanStarts=strips.map(s=>s.cleanStart!==false);
-  $('scanMsg').textContent='Uploading photo(s)...';
+  const defaultQual=strips.length===1?0.78:SCAN_QUALITY;
+  $('scanMsg').textContent='Uploading screenshot...';
   setScanProg(16);
 
   let job;
   try{
-   job=await submitScanJobRequest(token,{images:encodeAll(SCAN_TARGET_W,SCAN_QUALITY),cleanStarts});
+   job=await submitScanJobRequest(token,{images:encodeAll(SCAN_TARGET_W,defaultQual),cleanStarts});
   }catch(err){
    if(err?.httpStatus===413||err?.name==='AbortError'){
     $('scanMsg').textContent='Compressing and uploading...';

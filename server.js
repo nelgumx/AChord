@@ -284,14 +284,45 @@ function buildScanPrompt({ imageCount, partIndex, partCount, hasCleanCut, previo
     : 'Transcribe this song chord sheet image. Return the JSON object with title, artist, and monospace-aligned chord sheet text.';
 }
 
-async function callGeminiScan(ai, inputParts, { isContinuation = false, allowQuotaRetry = false } = {}) {
-  const model = 'gemini-helium';
+const SCAN_PRIMARY_MODEL = 'gemini-helium';
+const SCAN_FALLBACK_MODEL = 'gemini-4-hydrogen';
+
+function isDailyQuotaError(msg) {
+  return /per\s+day|\brpd\b|requests?\s+per\s+day|retry\s+in\s+\d+\s*h/i.test(String(msg || ''));
+}
+
+function formatRetryWait(msg) {
+  const m = String(msg || '').match(/retry\s+in\s+((?:\d+\s*h\s*)?(?:\d+\s*m\s*)?(?:\d+(?:\.\d+)?\s*s)?)/i);
+  if (!m || !m[1]) return '';
+  const raw = m[1];
+  const h = raw.match(/(\d+)\s*h/i)?.[1];
+  const min = raw.match(/(\d+)\s*m/i)?.[1];
+  const sec = raw.match(/(\d+)\s*s/i)?.[1];
+  const parts = [];
+  if (h) parts.push(`${h}h`);
+  if (min) parts.push(`${min}m`);
+  if (!h && !min && sec) parts.push(`${sec}s`);
+  return parts.join(' ');
+}
+
+function formatQuotaMessage(msg) {
+  const s = String(msg || '');
+  if (isDailyQuotaError(s)) {
+    const limit = s.match(/limit:\s*(\d+)/i)?.[1];
+    const wait = formatRetryWait(s);
+    const limitTxt = limit ? ` (${limit}/day)` : '';
+    const waitTxt = wait ? `Resets in about ${wait}, or ` : 'Please ';
+    return `Daily free scanning limit reached${limitTxt}. ${waitTxt}select a billing-enabled API key in Settings > Secrets for higher limits.`;
+  }
+  return 'Scanning quota reached for a moment. Please wait a minute and try again.';
+}
+
+async function callSingleModelScan(ai, model, inputParts, allowQuotaRetry) {
   const maxAttempts = allowQuotaRetry ? 3 : 2;
-  let interaction;
   let lastErr;
   for (let attempt = 0; attempt < maxAttempts; attempt++) {
     try {
-      interaction = await ai.interactions.create({
+      const interaction = await ai.interactions.create({
         model,
         system_instruction: SCAN_SYSTEM_INSTRUCTION,
         input: inputParts,
@@ -303,14 +334,15 @@ async function callGeminiScan(ai, inputParts, { isContinuation = false, allowQuo
           schema: SCAN_SCHEMA
         }
       });
-      lastErr = null;
-      break;
+      return { ok: true, interaction };
     } catch (err) {
       lastErr = err;
       const msg = String(err?.message || err);
       const isQuota = /RESOURCE_EXHAUSTED|\b429\b/i.test(msg);
+      const isDaily = isQuota && isDailyQuotaError(msg);
       const transient = /\b(500|502|503|504|UNAVAILABLE|DEADLINE_EXCEEDED)\b/i.test(msg);
-      if (attempt === maxAttempts - 1) break;
+      // Never waste time retrying an already-exhausted daily quota on the same model
+      if (isDaily || attempt === maxAttempts - 1) break;
       if (isQuota && allowQuotaRetry) {
         await new Promise((r) => setTimeout(r, 4000 * (attempt + 1)));
         continue;
@@ -322,6 +354,25 @@ async function callGeminiScan(ai, inputParts, { isContinuation = false, allowQuo
       break;
     }
   }
+  return { ok: false, err: lastErr };
+}
+
+async function callGeminiScan(ai, inputParts, { isContinuation = false, allowQuotaRetry = false } = {}) {
+  let attempt = await callSingleModelScan(ai, SCAN_PRIMARY_MODEL, inputParts, allowQuotaRetry);
+  let lastErr = attempt.ok ? null : attempt.err;
+  let interaction = attempt.ok ? attempt.interaction : null;
+
+  // If the primary model hits its daily free-tier cap (20/day), try the high-accuracy backup model once
+  if (!attempt.ok) {
+    const primaryMsg = String(lastErr?.message || lastErr || '');
+    if (/RESOURCE_EXHAUSTED|\b429\b/i.test(primaryMsg) && isDailyQuotaError(primaryMsg)) {
+      const backup = await callSingleModelScan(ai, SCAN_FALLBACK_MODEL, inputParts, false);
+      if (backup.ok) {
+        interaction = backup.interaction;
+        lastErr = null;
+      }
+    }
+  }
 
   if (lastErr || !interaction) {
     const msg = String(lastErr?.message || lastErr || 'Unknown error');
@@ -330,7 +381,7 @@ async function callGeminiScan(ai, inputParts, { isContinuation = false, allowQuo
       return { ok: false, status: 502, error: 'The Gemini API key is invalid or missing permissions. Check Settings > Secrets.' };
     }
     if (/RESOURCE_EXHAUSTED|\b429\b/i.test(msg)) {
-      return { ok: false, status: 429, error: 'Scanning quota reached for now. Please wait a minute and try again.' };
+      return { ok: false, status: 429, error: formatQuotaMessage(msg) };
     }
     return { ok: false, status: 502, error: 'Could not read the photo right now. Please try again.' };
   }
