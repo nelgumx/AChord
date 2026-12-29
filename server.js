@@ -13,9 +13,16 @@ const PORT = process.env.PORT || 3000;
 const ADMIN_EMAIL = 'hertznel@gmail.com';
 const ALLOWED_MIME = new Set(['image/jpeg', 'image/png', 'image/webp']);
 const MAX_IMAGES = 6;
+const MAX_JOB_IMAGES = 12;
+const SCAN_SERVER_BATCH = 6;
 const MAX_IMAGE_B64 = 5_500_000; // ~4 MB decoded
 const MAX_TOTAL_B64 = 16_000_000;
+const MAX_JOB_TOTAL_B64 = 22_000_000;
 const B64_RE = /^[A-Za-z0-9+/=\s]+$/;
+const JOB_ID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const SCAN_JOB_TTL_MS = 30 * 60_000;
+const SCAN_JOBS_MAX = 30;
+const scanJobs = new Map();
 
 // Load public Firebase web config for server-side ID token verification
 let firebaseApiKey = '';
@@ -192,6 +199,377 @@ const SCAN_SCHEMA = {
   required: ['title', 'artist', 'text']
 };
 
+function mergeChordSheetParts(acc, next, cleanStart) {
+  const a = String(acc || '').trimEnd();
+  const b = String(next || '').replace(/^\s*\n+/, '').trimEnd();
+  if (!a) return b;
+  if (!b) return a;
+  const norm = (s) => String(s || '').replace(/\s+$/, '').replace(/\s+/g, ' ').toLowerCase();
+  const aLines = a.split('\n');
+  const bLines = b.split('\n');
+  const aNE = [];
+  for (let i = 0; i < aLines.length; i++) {
+    const n = norm(aLines[i]);
+    if (n) aNE.push({ idx: i, val: n });
+  }
+  const bNE = [];
+  for (let i = 0; i < bLines.length; i++) {
+    const n = norm(bLines[i]);
+    if (n) bNE.push({ idx: i, val: n });
+  }
+  const maxK = Math.min(8, aNE.length, bNE.length);
+  const minK = cleanStart ? 2 : 1;
+  let dropBefore = 0;
+  for (let k = maxK; k >= minK; k--) {
+    let match = true;
+    for (let j = 0; j < k; j++) {
+      if (aNE[aNE.length - k + j].val !== bNE[j].val) {
+        match = false;
+        break;
+      }
+    }
+    if (match) {
+      dropBefore = bNE[k - 1].idx + 1;
+      break;
+    }
+  }
+  const kept = bLines.slice(dropBefore).join('\n').replace(/^\s*\n+/, '').trimEnd();
+  if (!kept) return a;
+  const startsSection = /^\[[^\]]+\]/.test(kept.trimStart());
+  return a + (startsSection ? '\n\n' : '\n') + kept;
+}
+
+function validateScanImages(rawImages, maxImages, maxTotalB64) {
+  if (!Array.isArray(rawImages) || rawImages.length < 1 || rawImages.length > maxImages) {
+    return { ok: false, status: 400, error: `Please upload between 1 and ${maxImages} images.` };
+  }
+  const images = [];
+  let totalB64 = 0;
+  for (const img of rawImages) {
+    const mimeType = String(img?.mimeType || '').toLowerCase();
+    const data = String(img?.data || '').replace(/\s+/g, '');
+    if (!ALLOWED_MIME.has(mimeType)) {
+      return { ok: false, status: 400, error: 'Only JPEG, PNG, and WebP images are supported.' };
+    }
+    if (!data || data.length > MAX_IMAGE_B64 || !B64_RE.test(data)) {
+      return { ok: false, status: 400, error: 'One of the images is invalid or too large.' };
+    }
+    totalB64 += data.length;
+    if (totalB64 > maxTotalB64) {
+      return { ok: false, status: 400, error: 'Total image size is too large. Try fewer or smaller photos.' };
+    }
+    images.push({ type: 'image', mime_type: mimeType, data });
+  }
+  return { ok: true, images };
+}
+
+function buildScanPrompt({ imageCount, partIndex, partCount, hasCleanCut, previousTail }) {
+  const isContinuation = partCount > 1 && partIndex > 1;
+  if (partCount > 1) {
+    let promptText = `This is part ${partIndex} of ${partCount} from a long scrolling chord-sheet screenshot (${imageCount} strip${imageCount > 1 ? 's' : ''} in top-to-bottom reading order).`;
+    if (isContinuation) {
+      promptText += hasCleanCut
+        ? ' Continue transcribing from the very top of this batch. Leave "title" and "artist" as "" unless clearly shown.'
+        : ' The top may overlap the previous part; skip duplicate lines and continue cleanly. Leave "title" and "artist" as "".';
+      if (previousTail) {
+        promptText += `\n\nLast transcribed lines before this part (do not repeat):\n${previousTail}`;
+      }
+    } else {
+      promptText += ' Extract the song title, artist (if shown), and all chord/lyric lines in monospace alignment.';
+    }
+    return promptText + '\nReturn only the JSON object.';
+  }
+  return imageCount > 1
+    ? `Transcribe this song from the ${imageCount} images in reading order (they may be slices of one scrolling screenshot). Return the merged JSON object with title, artist, and monospace-aligned chord sheet text.`
+    : 'Transcribe this song chord sheet image. Return the JSON object with title, artist, and monospace-aligned chord sheet text.';
+}
+
+async function callGeminiScan(ai, inputParts, { mode = 'standard', isContinuation = false, allowQuotaRetry = false } = {}) {
+  const model = mode === 'fast' ? 'gemini-3.5-flash-lite' : 'gemini-helium';
+  const maxAttempts = allowQuotaRetry ? 3 : 2;
+  let interaction;
+  let lastErr;
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    try {
+      interaction = await ai.interactions.create({
+        model,
+        system_instruction: SCAN_SYSTEM_INSTRUCTION,
+        input: inputParts,
+        generation_config: { thinking_level: 'minimal' },
+        store: false,
+        response_format: {
+          type: 'text',
+          mime_type: 'application/json',
+          schema: SCAN_SCHEMA
+        }
+      });
+      lastErr = null;
+      break;
+    } catch (err) {
+      lastErr = err;
+      const msg = String(err?.message || err);
+      const isQuota = /RESOURCE_EXHAUSTED|\b429\b/i.test(msg);
+      const transient = /\b(500|502|503|504|UNAVAILABLE|DEADLINE_EXCEEDED)\b/i.test(msg);
+      if (attempt === maxAttempts - 1) break;
+      if (isQuota && allowQuotaRetry) {
+        await new Promise((r) => setTimeout(r, 4000 * (attempt + 1)));
+        continue;
+      }
+      if (transient) {
+        await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+        continue;
+      }
+      break;
+    }
+  }
+
+  if (lastErr || !interaction) {
+    const msg = String(lastErr?.message || lastErr || 'Unknown error');
+    console.error('Scan error:', msg);
+    if (/API_KEY_INVALID|PERMISSION_DENIED|\b403\b/i.test(msg)) {
+      return { ok: false, status: 502, error: 'The Gemini API key is invalid or missing permissions. Check Settings > Secrets.' };
+    }
+    if (/RESOURCE_EXHAUSTED|\b429\b/i.test(msg)) {
+      return { ok: false, status: 429, error: 'Scanning quota reached for now. Wait a minute or switch to Fast mode, then try again.' };
+    }
+    return { ok: false, status: 502, error: 'Could not read the photo right now. Please try again.' };
+  }
+
+  const rawOut = (interaction.output_text || '').trim();
+  if (!rawOut) {
+    return { ok: false, status: 502, error: 'Could not detect any song text in that image. Try a clearer photo.' };
+  }
+
+  let parsed;
+  try {
+    parsed = JSON.parse(rawOut);
+  } catch {
+    const start = rawOut.indexOf('{');
+    const end = rawOut.lastIndexOf('}');
+    if (start >= 0 && end > start) {
+      try {
+        parsed = JSON.parse(rawOut.slice(start, end + 1));
+      } catch {
+        return { ok: false, status: 502, error: 'Could not format the song from that image. Please try again.' };
+      }
+    } else {
+      return { ok: false, status: 502, error: 'Could not format the song from that image. Please try again.' };
+    }
+  }
+
+  const result = {
+    title: cleanText(parsed?.title, 160).trim(),
+    artist: cleanText(parsed?.artist, 160).trim(),
+    text: cleanText(parsed?.text, 50000).trimEnd()
+  };
+
+  if (!result.title && !result.text && !isContinuation) {
+    return { ok: false, status: 422, error: 'No lyrics or chords were found in the image. Try a closer, clearer screenshot.' };
+  }
+
+  return { ok: true, result };
+}
+
+function pruneScanJobs() {
+  const now = Date.now();
+  for (const [id, job] of scanJobs.entries()) {
+    if (now - job.updatedAt > SCAN_JOB_TTL_MS) scanJobs.delete(id);
+  }
+  if (scanJobs.size > SCAN_JOBS_MAX) {
+    const sorted = [...scanJobs.values()].sort((a, b) => a.updatedAt - b.updatedAt);
+    while (scanJobs.size > SCAN_JOBS_MAX && sorted.length) {
+      const oldest = sorted.shift();
+      if (oldest) scanJobs.delete(oldest.id);
+    }
+  }
+}
+
+function serializeScanJob(job) {
+  return {
+    jobId: job.id,
+    status: job.status,
+    mode: job.mode,
+    totalBatches: job.totalBatches,
+    doneBatches: job.doneBatches,
+    message: job.message,
+    title: job.title,
+    artist: job.artist,
+    text: job.text,
+    error: job.error
+  };
+}
+
+async function processScanJob(job, ai, images, cleanStarts) {
+  try {
+    const batches = [];
+    for (let i = 0; i < images.length; i += SCAN_SERVER_BATCH) {
+      batches.push({
+        imgs: images.slice(i, i + SCAN_SERVER_BATCH),
+        cleanStart: cleanStarts[i] !== false
+      });
+    }
+    job.totalBatches = batches.length;
+    job.doneBatches = 0;
+    job.message = batches.length > 1
+      ? `Scanning part 1 of ${batches.length} in background...`
+      : 'Scanning in background...';
+    job.updatedAt = Date.now();
+
+    let mergedTitle = '';
+    let mergedArtist = '';
+    let mergedText = '';
+
+    for (let bi = 0; bi < batches.length; bi++) {
+      const batch = batches[bi];
+      const partIndex = bi + 1;
+      const isContinuation = batches.length > 1 && partIndex > 1;
+      const tailLines = mergedText.split('\n').filter((l) => l.trim()).slice(-10).join('\n').slice(-1000);
+      const promptText = buildScanPrompt({
+        imageCount: batch.imgs.length,
+        partIndex,
+        partCount: batches.length,
+        hasCleanCut: batch.cleanStart,
+        previousTail: isContinuation ? tailLines : ''
+      });
+      const inputParts = [...batch.imgs, { type: 'text', text: promptText }];
+      const out = await callGeminiScan(ai, inputParts, {
+        mode: job.mode,
+        isContinuation,
+        allowQuotaRetry: true
+      });
+      if (!out.ok) {
+        job.status = 'error';
+        job.error = out.error;
+        job.message = out.error;
+        job.updatedAt = Date.now();
+        return;
+      }
+      if (!mergedTitle && out.result.title) mergedTitle = out.result.title;
+      if (!mergedArtist && out.result.artist) mergedArtist = out.result.artist;
+      mergedText = mergeChordSheetParts(mergedText, out.result.text, batch.cleanStart);
+      job.doneBatches = bi + 1;
+      job.updatedAt = Date.now();
+      if (job.doneBatches < batches.length) {
+        job.message = `Scanning part ${job.doneBatches + 1} of ${batches.length} in background...`;
+      }
+    }
+
+    if (!mergedTitle && !mergedText.trim()) {
+      job.status = 'error';
+      job.error = 'No lyrics or chords were found in the image. Try a closer, clearer screenshot.';
+      job.message = job.error;
+      job.updatedAt = Date.now();
+      return;
+    }
+
+    job.title = mergedTitle;
+    job.artist = mergedArtist;
+    job.text = mergedText;
+    job.status = 'done';
+    job.message = batches.length > 1 ? `Stitched ${batches.length} parts together.` : 'Ready to review.';
+    job.updatedAt = Date.now();
+  } catch (err) {
+    console.error('Background scan job error:', err);
+    job.status = 'error';
+    job.error = 'Something went wrong while reading the photo. Please try again.';
+    job.message = job.error;
+    job.updatedAt = Date.now();
+  }
+}
+
+app.post('/api/scan-jobs', express.json({ limit: '24mb' }), async (req, res) => {
+  try {
+    const authCheck = await verifyAdminToken(req);
+    if (!authCheck.ok) {
+      return res.status(authCheck.status).json({ error: authCheck.error });
+    }
+    const ai = getAI();
+    if (!ai) {
+      return res.status(503).json({ error: 'No Gemini API key is set yet. Open Settings > Secrets in AI Studio to add or select GEMINI_API_KEY, then try again.' });
+    }
+    if (!checkRateLimit(authCheck.uid)) {
+      return res.status(429).json({ error: 'Too many scans in a minute. Please wait a moment and try again.' });
+    }
+
+    const validated = validateScanImages(req.body?.images, MAX_JOB_IMAGES, MAX_JOB_TOTAL_B64);
+    if (!validated.ok) {
+      return res.status(validated.status).json({ error: validated.error });
+    }
+
+    const mode = req.body?.mode === 'fast' ? 'fast' : 'standard';
+    const rawClean = Array.isArray(req.body?.cleanStarts) ? req.body.cleanStarts : [];
+    const cleanStarts = validated.images.map((_, idx) => rawClean[idx] !== false);
+
+    pruneScanJobs();
+    const totalBatches = Math.ceil(validated.images.length / SCAN_SERVER_BATCH);
+    const job = {
+      id: crypto.randomUUID(),
+      uid: authCheck.uid,
+      status: 'processing',
+      mode,
+      totalBatches,
+      doneBatches: 0,
+      message: totalBatches > 1 ? `Scanning part 1 of ${totalBatches} in background...` : 'Scanning in background...',
+      title: '',
+      artist: '',
+      text: '',
+      error: '',
+      createdAt: Date.now(),
+      updatedAt: Date.now()
+    };
+    scanJobs.set(job.id, job);
+
+    // Kick off processing independently so client can switch apps, lock phone, or close dialog
+    setImmediate(() => {
+      processScanJob(job, ai, validated.images, cleanStarts);
+    });
+
+    return res.status(202).json(serializeScanJob(job));
+  } catch (err) {
+    console.error('Create scan job error:', err);
+    return res.status(500).json({ error: 'Could not start photo scan. Please try again.' });
+  }
+});
+
+app.get('/api/scan-jobs/:id', async (req, res) => {
+  try {
+    const authCheck = await verifyAdminToken(req);
+    if (!authCheck.ok) {
+      return res.status(authCheck.status).json({ error: authCheck.error });
+    }
+    const id = String(req.params.id || '');
+    if (!JOB_ID_RE.test(id)) {
+      return res.status(400).json({ error: 'Invalid scan job id.' });
+    }
+    pruneScanJobs();
+    const job = scanJobs.get(id);
+    if (!job || job.uid !== authCheck.uid) {
+      return res.status(404).json({ error: 'This scan is no longer available. Please scan the photo again.' });
+    }
+    return res.json(serializeScanJob(job));
+  } catch (err) {
+    console.error('Get scan job error:', err);
+    return res.status(500).json({ error: 'Could not check scan progress.' });
+  }
+});
+
+app.delete('/api/scan-jobs/:id', async (req, res) => {
+  try {
+    const authCheck = await verifyAdminToken(req);
+    if (!authCheck.ok) {
+      return res.status(authCheck.status).json({ error: authCheck.error });
+    }
+    const id = String(req.params.id || '');
+    if (JOB_ID_RE.test(id)) {
+      const job = scanJobs.get(id);
+      if (job && job.uid === authCheck.uid) scanJobs.delete(id);
+    }
+    return res.json({ ok: true });
+  } catch {
+    return res.json({ ok: true });
+  }
+});
+
 app.post('/api/scan-song', express.json({ limit: '18mb' }), async (req, res) => {
   try {
     const authCheck = await verifyAdminToken(req);
@@ -208,31 +586,9 @@ app.post('/api/scan-song', express.json({ limit: '18mb' }), async (req, res) => 
       return res.status(429).json({ error: 'Too many scans in a minute. Please wait a moment and try again.' });
     }
 
-    const rawImages = req.body?.images;
-    if (!Array.isArray(rawImages) || rawImages.length < 1 || rawImages.length > MAX_IMAGES) {
-      return res.status(400).json({ error: `Please upload between 1 and ${MAX_IMAGES} images.` });
-    }
-
-    const inputParts = [];
-    let totalB64 = 0;
-    for (const img of rawImages) {
-      const mimeType = String(img?.mimeType || '').toLowerCase();
-      const data = String(img?.data || '').replace(/\s+/g, '');
-      if (!ALLOWED_MIME.has(mimeType)) {
-        return res.status(400).json({ error: 'Only JPEG, PNG, and WebP images are supported.' });
-      }
-      if (!data || data.length > MAX_IMAGE_B64 || !B64_RE.test(data)) {
-        return res.status(400).json({ error: 'One of the images is invalid or too large.' });
-      }
-      totalB64 += data.length;
-      if (totalB64 > MAX_TOTAL_B64) {
-        return res.status(400).json({ error: 'Total image size is too large. Try fewer photos.' });
-      }
-      inputParts.push({
-        type: 'image',
-        mime_type: mimeType,
-        data
-      });
+    const validated = validateScanImages(req.body?.images, MAX_IMAGES, MAX_TOTAL_B64);
+    if (!validated.ok) {
+      return res.status(validated.status).json({ error: validated.error });
     }
 
     const partIndex = Math.max(1, Math.min(20, parseInt(req.body?.partIndex, 10) || 1));
@@ -240,104 +596,25 @@ app.post('/api/scan-song', express.json({ limit: '18mb' }), async (req, res) => 
     const isContinuation = partCount > 1 && partIndex > 1;
     const previousTail = cleanText(req.body?.previousTail, 1500).trimEnd();
     const hasCleanCut = Boolean(req.body?.hasCleanCut);
+    const mode = req.body?.mode === 'fast' ? 'fast' : 'standard';
 
-    let promptText;
-    if (partCount > 1) {
-      promptText = `This is part ${partIndex} of ${partCount} from a long scrolling chord-sheet screenshot (${rawImages.length} strip${rawImages.length > 1 ? 's' : ''} in this batch, in top-to-bottom reading order).`;
-      if (isContinuation) {
-        promptText += hasCleanCut
-          ? ' Continue transcribing from the very top of this batch. Leave "title" and "artist" as "" unless missing earlier.'
-          : ' The top may slightly overlap the bottom of the previous part; skip any overlapping lines and continue cleanly. Leave "title" and "artist" as "".';
-        if (previousTail) {
-          promptText += `\n\nLast transcribed lines before this part (DO NOT repeat these overlapping lines):\n${previousTail}`;
-        }
-      } else {
-        promptText += ' Extract the song title, artist (if shown), and all chord/lyric lines visible in this batch in monospace alignment.';
-      }
-      promptText += '\nReturn only the JSON object.';
-    } else {
-      promptText = rawImages.length > 1
-        ? `Transcribe this song from the ${rawImages.length} images in order (they may be overlapping slices of one scrolling screenshot). Return the merged JSON object with title, artist, and monospace-aligned chord sheet text.`
-        : 'Transcribe this song chord sheet image. Return the JSON object with title, artist, and monospace-aligned chord sheet text.';
-    }
-
-    inputParts.push({
-      type: 'text',
-      text: promptText
+    const promptText = buildScanPrompt({
+      imageCount: validated.images.length,
+      partIndex,
+      partCount,
+      hasCleanCut,
+      previousTail
     });
 
-    let interaction;
-    let lastErr;
-    for (let attempt = 0; attempt < 2; attempt++) {
-      try {
-        interaction = await ai.interactions.create({
-          model: 'gemini-helium',
-          system_instruction: SCAN_SYSTEM_INSTRUCTION,
-          input: inputParts,
-          generation_config: { thinking_level: 'minimal' },
-          store: false,
-          response_format: {
-            type: 'text',
-            mime_type: 'application/json',
-            schema: SCAN_SCHEMA
-          }
-        });
-        lastErr = null;
-        break;
-      } catch (err) {
-        lastErr = err;
-        const msg = String(err?.message || err);
-        const transient = /\b(500|502|503|504|UNAVAILABLE|DEADLINE_EXCEEDED)\b/i.test(msg);
-        if (!transient || attempt === 1) break;
-        await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
-      }
+    const out = await callGeminiScan(ai, [...validated.images, { type: 'text', text: promptText }], {
+      mode,
+      isContinuation,
+      allowQuotaRetry: false
+    });
+    if (!out.ok) {
+      return res.status(out.status).json({ error: out.error });
     }
-
-    if (lastErr || !interaction) {
-      const msg = String(lastErr?.message || lastErr || 'Unknown error');
-      console.error('Scan error:', msg);
-      if (/API_KEY_INVALID|PERMISSION_DENIED|\b403\b/i.test(msg)) {
-        return res.status(502).json({ error: 'The Gemini API key is invalid or missing permissions. Check Settings > Secrets.' });
-      }
-      if (/RESOURCE_EXHAUSTED|\b429\b/i.test(msg)) {
-        return res.status(429).json({ error: 'Scanning quota reached for now. Please try again in a minute.' });
-      }
-      return res.status(502).json({ error: 'Could not read the photo right now. Please try again.' });
-    }
-
-    const rawOut = (interaction.output_text || '').trim();
-    if (!rawOut) {
-      return res.status(502).json({ error: 'Could not detect any song text in that image. Try a clearer photo.' });
-    }
-
-    let parsed;
-    try {
-      parsed = JSON.parse(rawOut);
-    } catch {
-      const start = rawOut.indexOf('{');
-      const end = rawOut.lastIndexOf('}');
-      if (start >= 0 && end > start) {
-        try {
-          parsed = JSON.parse(rawOut.slice(start, end + 1));
-        } catch {
-          return res.status(502).json({ error: 'Could not format the song from that image. Please try again.' });
-        }
-      } else {
-        return res.status(502).json({ error: 'Could not format the song from that image. Please try again.' });
-      }
-    }
-
-    const result = {
-      title: cleanText(parsed?.title, 160).trim(),
-      artist: cleanText(parsed?.artist, 160).trim(),
-      text: cleanText(parsed?.text, 50000).trimEnd()
-    };
-
-    if (!result.title && !result.text && !isContinuation) {
-      return res.status(422).json({ error: 'No lyrics or chords were found in the image. Try a closer, clearer screenshot.' });
-    }
-
-    return res.json(result);
+    return res.json(out.result);
   } catch (err) {
     console.error('Scan route error:', err);
     return res.status(500).json({ error: 'Something went wrong while reading the photo.' });
