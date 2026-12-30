@@ -3232,7 +3232,7 @@ $('slFs').onclick=()=>{
  else if(dlg.requestFullscreen)dlg.requestFullscreen().catch(()=>{});
 };
 $('slExit').onclick=()=>{setSlideDlMenu(false);if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});$('slidedlg').close()};
-$('slidedlg').addEventListener('close',()=>{setSlideDlMenu(false);slideEditSnapshot=null;if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});syncWakeLock()});
+$('slidedlg').addEventListener('close',()=>{setSlideDlMenu(false);slideEditSnapshot=null;if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});syncWakeLock();if(pendingCloudSync){const pc=pendingCloudSync;pendingCloudSync=null;syncFromCloud(pc)}});
 window.addEventListener('resize',()=>{if($('slidedlg').open){setSlideDlMenu(false);renderSlideStageOnly()}});
 let slTouchX=0,slTouchY=0;
 $('slStage').addEventListener('touchstart',e=>{slTouchX=e.touches[0].clientX;slTouchY=e.touches[0].clientY},{passive:true});
@@ -4807,14 +4807,30 @@ $('cmtForm').onsubmit=async e=>{
 cmtReady=true;
 if(!mainEl.hidden)loadCurrentSongComments();
 
+let pendingCloudSync=null;
 function syncFromCloud(next){
+ if($('slidedlg')?.open){pendingCloudSync=next;return}
  const prevSong=songs[cur],prevId=prevSong?.id,prevTitle=prevSong?.title,prevText=prevSong?.text,prevArtist=prevSong?.artist;
  const prevSemis=semis;
+ const prevScrollTop=isDesk()?mainEl.scrollTop:window.scrollY;
+ const prevY=y;
+ const protectedId=(editDraft&&editDraft.id)||dirtySongId||(!$('src').hidden&&prevId?prevId:null);
+ const protectedSong=protectedId?songs.find(x=>x.id===protectedId):null;
  cloudState=next;
  songs=buildSongList(next.cloudSongs);
+ if(protectedSong){
+  const pIdx=songs.findIndex(x=>x.id===protectedSong.id);
+  if(pIdx>=0)songs[pIdx]=protectedSong;
+  else songs.unshift(protectedSong);
+ }
  lists=next.playlists||[];
- if(prevId){const idxMatch=songs.findIndex(x=>x.id===prevId);if(idxMatch>=0)cur=idxMatch}
- else if(prevTitle){const idxMatch=songs.findIndex(x=>x.title===prevTitle);if(idxMatch>=0)cur=idxMatch}
+ if(prevId){
+  const idxMatch=songs.findIndex(x=>x.id===prevId);
+  if(idxMatch>=0)cur=idxMatch;
+ }else if(prevTitle){
+  const idxMatch=songs.findIndex(x=>x.title===prevTitle);
+  if(idxMatch>=0)cur=idxMatch;
+ }
  if(cur>=songs.length)cur=0;
  $('add').hidden=true;
  if(next.user){
@@ -4834,10 +4850,17 @@ function syncFromCloud(next){
  list();
  if(!mainEl.hidden){
   const curSong=songs[cur];
+  const isEditingOpen=!$('src').hidden||Boolean(editDraft)||Boolean(dirtySongId&&curSong&&dirtySongId===curSong.id);
   const changed=curSong&&(curSong.id!==prevId||curSong.title!==prevTitle||curSong.artist!==prevArtist||curSong.text!==prevText);
-  if(changed&&$('src').hidden&&dirtySongId!==curSong.id){
+  if(changed&&!isEditingOpen){
    load();
-   if(curSong.id===prevId||curSong.title===prevTitle){semis=prevSemis;render()}
+   if(curSong.id===prevId||(!prevId&&curSong.title===prevTitle)){
+    semis=prevSemis;
+    render();
+    if(isDesk())mainEl.scrollTop=prevScrollTop;
+    else window.scrollTo(0,prevScrollTop);
+    y=prevY;
+   }
   }else{
    syncHeaderEditable(!$('src').hidden&&isAdmin()&&!curSong?.isStarter);
    $('edit').hidden=!isAdmin()||!!curSong?.isStarter;
@@ -4852,7 +4875,7 @@ const waitCloud=setInterval(()=>{
  if(window.aeCloud){clearInterval(waitCloud);window.aeCloud.subscribe(syncFromCloud)}
 },50);
 </script>
-<script type="module" src="app-firebase.js?v=12"></script>
+<script type="module" src="app-firebase.js?v=13"></script>
 <script>
 if('serviceWorker' in navigator){
  const hadCtrl=!!navigator.serviceWorker.controller;

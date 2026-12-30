@@ -22,6 +22,7 @@ import {
   getDocFromCache,
   getDocs,
   getDocsFromCache,
+  getDocsFromServer,
   getDocFromServer,
   setDoc,
   updateDoc,
@@ -244,6 +245,16 @@ function createDb(firebaseApp, databaseId) {
   }
 }
 
+const syncMeta = {
+  songsFromServer: false,
+  songsGen: 0,
+  statsFromServer: false,
+  statsGen: 0,
+  userUid: '',
+  userFromServer: false,
+  userGen: 0
+};
+
 async function testConnection() {
   if (isOffline()) return;
   try {
@@ -255,16 +266,21 @@ async function testConnection() {
   }
 }
 
-async function fetchAllBatches(path, orderField, batchSize, useCache) {
+async function fetchAllBatches(path, orderField, batchSize, mode) {
   const docs = [];
   let lastDoc = null;
   while (true) {
     const q = lastDoc
       ? query(collection(db, path), orderBy(orderField, 'desc'), startAfter(lastDoc), limit(batchSize))
       : query(collection(db, path), orderBy(orderField, 'desc'), limit(batchSize));
-    const snap = useCache
-      ? await getDocsFromCache(q)
-      : await withTimeout(getDocs(q), READ_TIMEOUT_MS);
+    let snap;
+    if (mode === 'cache') {
+      snap = await getDocsFromCache(q);
+    } else if (mode === 'server') {
+      snap = await withTimeout(getDocsFromServer(q), READ_TIMEOUT_MS);
+    } else {
+      snap = await withTimeout(getDocs(q), READ_TIMEOUT_MS);
+    }
     docs.push(...snap.docs);
     if (snap.docs.length < batchSize) break;
     lastDoc = snap.docs[snap.docs.length - 1];
@@ -272,22 +288,125 @@ async function fetchAllBatches(path, orderField, batchSize, useCache) {
   return docs;
 }
 
+function mapSongDocs(docs) {
+  return docs.map((d) => ({ id: d.id, ...d.data(), isStarter: false }));
+}
+
+function mapStatDocs(docs) {
+  const next = {};
+  for (const d of docs) {
+    const n = Math.max(0, Math.floor(Number(d.data()?.favCount) || 0));
+    if (n > 0) next[d.id] = n;
+  }
+  return next;
+}
+
+async function loadSongsFromCache() {
+  if (syncMeta.songsFromServer) return false;
+  const myGen = syncMeta.songsGen;
+  try {
+    const docs = await fetchAllBatches('songs', 'updatedAt', 200, 'cache');
+    if (syncMeta.songsFromServer || myGen !== syncMeta.songsGen) return false;
+    if (docs.length === 0) return false;
+    state.cloudSongs = mapSongDocs(docs);
+    state.usingStarterPreview = false;
+    return true;
+  } catch (error) {
+    if (!isOfflineError(error)) {
+      console.warn('Could not read cached songs:', error?.message || error);
+    }
+    return false;
+  }
+}
+
+async function loadStatsFromCache() {
+  if (syncMeta.statsFromServer) return false;
+  const myGen = syncMeta.statsGen;
+  try {
+    const docs = await fetchAllBatches('songStats', 'favCount', 200, 'cache');
+    if (syncMeta.statsFromServer || myGen !== syncMeta.statsGen) return false;
+    if (docs.length === 0) return false;
+    state.songStats = mapStatDocs(docs);
+    return true;
+  } catch (error) {
+    if (!isOfflineError(error)) {
+      console.warn('Could not read cached song stats:', error?.message || error);
+    }
+    return false;
+  }
+}
+
+async function refreshSongsFromServer() {
+  if (isOffline()) return false;
+  const myGen = ++syncMeta.songsGen;
+  try {
+    const docs = await fetchAllBatches('songs', 'updatedAt', 200, 'server');
+    if (myGen !== syncMeta.songsGen) return false;
+    const allSongs = mapSongDocs(docs);
+    syncMeta.songsFromServer = true;
+    state.cloudSongs = allSongs;
+    state.usingStarterPreview = allSongs.length === 0;
+    return true;
+  } catch (error) {
+    console.warn('Background songs refresh skipped:', error?.message || error);
+    return false;
+  }
+}
+
+async function refreshStatsFromServer() {
+  if (isOffline()) return false;
+  const myGen = ++syncMeta.statsGen;
+  try {
+    const docs = await fetchAllBatches('songStats', 'favCount', 200, 'server');
+    if (myGen !== syncMeta.statsGen) return false;
+    syncMeta.statsFromServer = true;
+    state.songStats = mapStatDocs(docs);
+    return true;
+  } catch (error) {
+    console.warn('Background song stats refresh skipped:', error?.message || error);
+    return false;
+  }
+}
+
+async function refreshPublicFromServer() {
+  if (isOffline()) return;
+  const [songsRes, statsRes] = await Promise.allSettled([
+    refreshSongsFromServer(),
+    refreshStatsFromServer()
+  ]);
+  const updated =
+    (songsRes.status === 'fulfilled' && songsRes.value) ||
+    (statsRes.status === 'fulfilled' && statsRes.value);
+  if (updated) {
+    state.ready = true;
+    emit();
+  }
+}
+
 async function loadCloudSongs() {
   const path = 'songs';
   const BATCH_SIZE = 200;
+  const myGen = ++syncMeta.songsGen;
   try {
     let docs;
+    let fromServer = false;
     if (isOffline()) {
-      docs = await fetchAllBatches(path, 'updatedAt', BATCH_SIZE, true);
+      if (syncMeta.songsFromServer) return;
+      docs = await fetchAllBatches(path, 'updatedAt', BATCH_SIZE, 'cache');
     } else {
       try {
-        docs = await fetchAllBatches(path, 'updatedAt', BATCH_SIZE, false);
+        docs = await fetchAllBatches(path, 'updatedAt', BATCH_SIZE, 'server');
+        fromServer = true;
       } catch (err) {
         if (!isOfflineError(err)) throw err;
-        docs = await fetchAllBatches(path, 'updatedAt', BATCH_SIZE, true);
+        if (syncMeta.songsFromServer) return;
+        docs = await fetchAllBatches(path, 'updatedAt', BATCH_SIZE, 'cache');
       }
     }
-    const allSongs = docs.map((d) => ({ id: d.id, ...d.data(), isStarter: false }));
+    if (myGen !== syncMeta.songsGen) return;
+    if (!fromServer && syncMeta.songsFromServer) return;
+    const allSongs = mapSongDocs(docs);
+    if (fromServer) syncMeta.songsFromServer = true;
     state.cloudSongs = allSongs;
     state.usingStarterPreview = allSongs.length === 0;
   } catch (error) {
@@ -302,37 +421,43 @@ async function loadCloudSongs() {
 async function loadSongStats() {
   const path = 'songStats';
   const BATCH_SIZE = 200;
+  const myGen = ++syncMeta.statsGen;
   try {
     let docs;
+    let fromServer = false;
     if (isOffline()) {
-      docs = await fetchAllBatches(path, 'favCount', BATCH_SIZE, true);
+      if (syncMeta.statsFromServer) return;
+      docs = await fetchAllBatches(path, 'favCount', BATCH_SIZE, 'cache');
     } else {
       try {
-        docs = await fetchAllBatches(path, 'favCount', BATCH_SIZE, false);
+        docs = await fetchAllBatches(path, 'favCount', BATCH_SIZE, 'server');
+        fromServer = true;
       } catch (err) {
         if (!isOfflineError(err)) throw err;
-        docs = await fetchAllBatches(path, 'favCount', BATCH_SIZE, true);
+        if (syncMeta.statsFromServer) return;
+        docs = await fetchAllBatches(path, 'favCount', BATCH_SIZE, 'cache');
       }
     }
-    const next = {};
-    for (const d of docs) {
-      const n = Math.max(0, Math.floor(Number(d.data()?.favCount) || 0));
-      if (n > 0) next[d.id] = n;
-    }
-    state.songStats = next;
+    if (myGen !== syncMeta.statsGen) return;
+    if (!fromServer && syncMeta.statsFromServer) return;
+    if (fromServer) syncMeta.statsFromServer = true;
+    state.songStats = mapStatDocs(docs);
   } catch (error) {
     console.warn('Could not load song favorite counts:', error?.message || error);
   }
 }
 
-async function checkAdminRole(user) {
+async function checkAdminRole(user, cacheOnly = false) {
   if (!user || !user.emailVerified) return false;
   if ((user.email || '').toLowerCase() === ADMIN_EMAIL) return true;
   try {
-    const snap = await getDocSmart(doc(db, 'admins', user.uid));
+    const ref = doc(db, 'admins', user.uid);
+    const snap = cacheOnly ? await getDocFromCache(ref) : await getDocSmart(ref);
     return snap.exists();
   } catch (error) {
-    console.warn('Admin check skipped:', error?.message || error);
+    if (!cacheOnly) {
+      console.warn('Admin check skipped:', error?.message || error);
+    }
     return false;
   }
 }
@@ -376,6 +501,68 @@ async function ensureUserProfile(user) {
   }
 }
 
+function mapPlaylistDocs(docs) {
+  return docs.map((d) => {
+    const data = d.data();
+    return {
+      id: d.id,
+      name: String(data.name || ''),
+      note: String(data.note || ''),
+      songIds: Array.isArray(data.songIds) ? data.songIds.slice(0, LIMITS.PLAYLIST_SONGS) : [],
+      ownerId: data.ownerId
+    };
+  });
+}
+
+async function loadUserDataFromCache(user, myGen) {
+  if (!user || !user.emailVerified) return false;
+  const uid = user.uid;
+  if (syncMeta.userFromServer || syncMeta.userUid !== uid || myGen !== syncMeta.userGen) return false;
+  const favPath = `users/${uid}/favorites`;
+  const plPath = `users/${uid}/playlists`;
+  try {
+    const [favSnap, plSnap] = await Promise.all([
+      getDocsFromCache(query(collection(db, favPath), where('ownerId', '==', uid), limit(200))),
+      getDocsFromCache(query(collection(db, plPath), where('ownerId', '==', uid), limit(100)))
+    ]);
+    if (auth.currentUser?.uid !== uid || syncMeta.userUid !== uid || syncMeta.userFromServer || myGen !== syncMeta.userGen) {
+      return false;
+    }
+    if (favSnap.docs.length === 0 && plSnap.docs.length === 0) return false;
+    state.favoriteIds = new Set(favSnap.docs.map((d) => d.id));
+    state.playlists = mapPlaylistDocs(plSnap.docs);
+    return true;
+  } catch (error) {
+    if (!isOfflineError(error)) {
+      console.warn('Could not read cached user data:', error?.message || error);
+    }
+    return false;
+  }
+}
+
+async function refreshUserDataFromServer(user, myGen) {
+  if (!user || !user.emailVerified || isOffline()) return false;
+  const uid = user.uid;
+  const favPath = `users/${uid}/favorites`;
+  const plPath = `users/${uid}/playlists`;
+  try {
+    const [favSnap, plSnap] = await Promise.all([
+      withTimeout(getDocsFromServer(query(collection(db, favPath), where('ownerId', '==', uid), limit(200))), READ_TIMEOUT_MS),
+      withTimeout(getDocsFromServer(query(collection(db, plPath), where('ownerId', '==', uid), limit(100))), READ_TIMEOUT_MS)
+    ]);
+    if (auth.currentUser?.uid !== uid || syncMeta.userUid !== uid || myGen !== syncMeta.userGen) {
+      return false;
+    }
+    syncMeta.userFromServer = true;
+    state.favoriteIds = new Set(favSnap.docs.map((d) => d.id));
+    state.playlists = mapPlaylistDocs(plSnap.docs);
+    return true;
+  } catch (error) {
+    console.warn('Background user data refresh skipped:', error?.message || error);
+    return false;
+  }
+}
+
 async function loadUserData(user) {
   if (!user || !user.emailVerified) {
     state.favoriteIds = new Set();
@@ -383,24 +570,36 @@ async function loadUserData(user) {
     return;
   }
   const uid = user.uid;
+  const myGen = ++syncMeta.userGen;
   const favPath = `users/${uid}/favorites`;
   const plPath = `users/${uid}/playlists`;
+  const favQ = query(collection(db, favPath), where('ownerId', '==', uid), limit(200));
+  const plQ = query(collection(db, plPath), where('ownerId', '==', uid), limit(100));
   try {
-    const [favSnap, plSnap] = await Promise.all([
-      getDocsSmart(query(collection(db, favPath), where('ownerId', '==', uid), limit(200))),
-      getDocsSmart(query(collection(db, plPath), where('ownerId', '==', uid), limit(100)))
-    ]);
+    let favSnap;
+    let plSnap;
+    let fromServer = false;
+    if (isOffline()) {
+      if (syncMeta.userFromServer) return;
+      [favSnap, plSnap] = await Promise.all([getDocsFromCache(favQ), getDocsFromCache(plQ)]);
+    } else {
+      try {
+        [favSnap, plSnap] = await Promise.all([
+          withTimeout(getDocsFromServer(favQ), READ_TIMEOUT_MS),
+          withTimeout(getDocsFromServer(plQ), READ_TIMEOUT_MS)
+        ]);
+        fromServer = true;
+      } catch (err) {
+        if (!isOfflineError(err)) throw err;
+        if (syncMeta.userFromServer) return;
+        [favSnap, plSnap] = await Promise.all([getDocsFromCache(favQ), getDocsFromCache(plQ)]);
+      }
+    }
+    if (auth.currentUser?.uid !== uid || syncMeta.userUid !== uid || myGen !== syncMeta.userGen) return;
+    if (!fromServer && syncMeta.userFromServer) return;
+    if (fromServer) syncMeta.userFromServer = true;
     state.favoriteIds = new Set(favSnap.docs.map((d) => d.id));
-    state.playlists = plSnap.docs.map((d) => {
-      const data = d.data();
-      return {
-        id: d.id,
-        name: String(data.name || ''),
-        note: String(data.note || ''),
-        songIds: Array.isArray(data.songIds) ? data.songIds.slice(0, LIMITS.PLAYLIST_SONGS) : [],
-        ownerId: data.ownerId
-      };
-    });
+    state.playlists = mapPlaylistDocs(plSnap.docs);
   } catch (error) {
     if (isOfflineError(error)) {
       console.warn('Could not load user data offline from cache:', error?.message || error);
@@ -440,6 +639,13 @@ async function loadSongRequests() {
 }
 
 async function handleAuthChange(user) {
+  const nextUid = user ? user.uid : '';
+  if (nextUid !== syncMeta.userUid) {
+    syncMeta.userUid = nextUid;
+    syncMeta.userFromServer = false;
+    syncMeta.userGen++;
+  }
+
   state.user = user || null;
   state.isVerified = Boolean(user && user.emailVerified);
   state.isAdmin = false;
@@ -448,6 +654,42 @@ async function handleAuthChange(user) {
   state.songRequests = [];
 
   if (user && user.emailVerified) {
+    const myGen = ++syncMeta.userGen;
+    const hadCachedUserData = !syncMeta.userFromServer
+      ? await loadUserDataFromCache(user, myGen)
+      : false;
+
+    if (hadCachedUserData) {
+      state.isAdmin = await checkAdminRole(user, true);
+      state.ready = true;
+      emit();
+
+      if (!isOffline()) {
+        Promise.allSettled([
+          refreshUserDataFromServer(user, myGen),
+          checkAdminRole(user, false)
+        ]).then(async ([userRes, adminRes]) => {
+          if (auth.currentUser?.uid !== user.uid || syncMeta.userUid !== user.uid || myGen !== syncMeta.userGen) {
+            return;
+          }
+          let changed = userRes.status === 'fulfilled' && userRes.value;
+          if (adminRes.status === 'fulfilled' && adminRes.value !== state.isAdmin) {
+            state.isAdmin = adminRes.value;
+            changed = true;
+          }
+          if (state.isAdmin) {
+            await loadSongRequests();
+            changed = true;
+          }
+          if (changed) emit();
+        });
+        ensureUserProfile(user).catch((err) => {
+          console.warn('User profile sync error:', err?.message || err);
+        });
+      }
+      return;
+    }
+
     state.isAdmin = await checkAdminRole(user);
     await loadUserData(user);
     if (state.isAdmin) {
@@ -474,6 +716,31 @@ async function init() {
   // CRITICAL: always pass firestoreDatabaseId
   db = createDb(app, cfg.firestoreDatabaseId);
   testConnection();
+
+  const [cachedSongs, cachedStats] = await Promise.all([
+    loadSongsFromCache(),
+    loadStatsFromCache()
+  ]);
+
+  if (cachedSongs) {
+    state.ready = true;
+    emit();
+    onAuthStateChanged(auth, async (user) => {
+      try {
+        await handleAuthChange(user);
+      } catch (err) {
+        console.error('Auth sync error:', err);
+        state.ready = true;
+        emit();
+      }
+    });
+    if (!isOffline()) {
+      refreshPublicFromServer().catch((err) => {
+        console.warn('Background public refresh error:', err?.message || err);
+      });
+    }
+    return;
+  }
 
   try {
     await Promise.all([loadCloudSongs(), loadSongStats()]);
@@ -626,6 +893,7 @@ const aeCloud = {
       });
       const idx = state.cloudSongs.findIndex((s) => s.id === sid);
       if (idx >= 0) {
+        syncMeta.songsGen++;
         state.cloudSongs[idx] = {
           ...state.cloudSongs[idx],
           title: normalizeTitle(title, 'Untitled song'),
@@ -644,6 +912,7 @@ const aeCloud = {
     const path = `songs/${sid}`;
     try {
       await deleteDoc(doc(db, 'songs', sid));
+      syncMeta.songsGen++;
       state.cloudSongs = state.cloudSongs.filter((s) => s.id !== sid);
       state.usingStarterPreview = state.cloudSongs.length === 0;
       emit();
@@ -814,6 +1083,8 @@ const aeCloud = {
       }
 
       await batch.commit();
+      syncMeta.userGen++;
+      syncMeta.statsGen++;
       if (on) state.favoriteIds.add(sid);
       else state.favoriteIds.delete(sid);
       const nextCount = Math.max(0, (Number(state.songStats[sid]) || 0) + delta);
@@ -843,6 +1114,7 @@ const aeCloud = {
         createdAt: serverTimestamp(),
         updatedAt: serverTimestamp()
       });
+      syncMeta.userGen++;
       state.playlists.push({ id: plId, name: cleanName, note: cleanNote, songIds: [], ownerId: uid });
       emit();
       return plId;
@@ -870,6 +1142,7 @@ const aeCloud = {
         songIds: next,
         updatedAt: serverTimestamp()
       });
+      syncMeta.userGen++;
       pl.songIds = next;
       emit();
     } catch (error) {
@@ -897,6 +1170,7 @@ const aeCloud = {
         songIds: next,
         updatedAt: serverTimestamp()
       });
+      syncMeta.userGen++;
       pl.songIds = next;
       emit();
     } catch (error) {
@@ -910,6 +1184,7 @@ const aeCloud = {
     const path = `users/${uid}/playlists/${playlistId}`;
     try {
       await deleteDoc(doc(db, 'users', uid, 'playlists', playlistId));
+      syncMeta.userGen++;
       state.playlists = state.playlists.filter((p) => p.id !== playlistId);
       emit();
     } catch (error) {
