@@ -775,7 +775,8 @@ const publicFiles = new Set([
   '/icon.png',
   '/firebase-applet-config.json',
   '/app-firebase.js',
-  '/hymns-catalog.js'
+  '/hymns-catalog.js',
+  '/learn.js'
 ]);
 
 function sendNoCache(res, filePath) {

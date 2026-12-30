@@ -1429,8 +1429,25 @@ The [Am]King of [C]Kings sal[G]vation brings; [C]let
   }
 ];
 
+const CHRISTMAS_CAROL_TITLES = new Set([
+  'Angels We Have Heard On High',
+  'Away In A Manger',
+  'Hark The Herald Angels Sing',
+  'It Came Upon A Midnight Clear',
+  'Joy To The World',
+  'O Come, All Ye Faithful',
+  'O Come O Come Emmanuel',
+  'O Holy Night',
+  'O Little Town Of Bethlehem',
+  'Silent Night',
+  'The First Noel',
+  'We Three Kings',
+  'What Child Is This?'
+]);
+
 window.CHORD_BOOK_HYMNS = RAW_HYMNS.map((h) => ({
   title: h.title,
   artist: h.artist,
+  category: CHRISTMAS_CAROL_TITLES.has(h.title) ? 'Christmas Carols' : 'Classic Hymns',
   text: compileSheet(h.body)
 }));
