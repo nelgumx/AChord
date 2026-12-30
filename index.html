@@ -1822,11 +1822,46 @@ const mainEl=document.querySelector('main');
 const deskMQ=matchMedia('(min-width:900px)'),wideMQ=matchMedia('(min-width:1200px)');
 const isDesk=()=>deskMQ.matches;
 $('play').onclick=()=>{
- if(scroll){clearInterval(scroll);scroll=0;$('play').textContent='Scroll';return}
+ if(scroll){clearInterval(scroll);scroll=0;$('play').textContent='Scroll';syncWakeLock();return}
  $('play').textContent='Pause';
  const sc=isDesk()?mainEl:null;
  y=sc?sc.scrollTop:scrollY;
- scroll=setInterval(()=>{y+=$('speed').value/20;if(sc){sc.scrollTop=y;if(sc.clientHeight+sc.scrollTop>=sc.scrollHeight-2)$('play').onclick()}else{window.scrollTo(0,y);if(innerHeight+scrollY>=document.body.scrollHeight-2)$('play').onclick()}},50)};
+ scroll=setInterval(()=>{y+=$('speed').value/20;if(sc){sc.scrollTop=y;if(sc.clientHeight+sc.scrollTop>=sc.scrollHeight-2)$('play').onclick()}else{window.scrollTo(0,y);if(innerHeight+scrollY>=document.body.scrollHeight-2)$('play').onclick()}},50);
+ syncWakeLock();
+};
+let wakeLock=null,wakeLockPending=false,songOpen=false;
+function shouldKeepAwake(){
+ if(document.hidden)return false;
+ const slideOn=Boolean($('slidedlg')?.open);
+ if(scroll||slideOn)return true;
+ if(tab==='learn')return false;
+ if(isDesk())return songs.length>0;
+ return Boolean(songOpen&&!mainEl.hidden);
+}
+async function syncWakeLock(){
+ if(!('wakeLock' in navigator)||!navigator.wakeLock||typeof navigator.wakeLock.request!=='function')return;
+ if(shouldKeepAwake()){
+  if(wakeLock||wakeLockPending)return;
+  wakeLockPending=true;
+  try{
+   const sentinel=await navigator.wakeLock.request('screen');
+   if(!shouldKeepAwake()){
+    try{await sentinel.release()}catch(_){}
+    return;
+   }
+   wakeLock=sentinel;
+   sentinel.addEventListener('release',()=>{if(wakeLock===sentinel)wakeLock=null});
+  }catch(_){
+  }finally{
+   wakeLockPending=false;
+  }
+ }else if(wakeLock){
+  const sentinel=wakeLock;
+  wakeLock=null;
+  try{await sentinel.release()}catch(_){}
+ }
+}
+document.addEventListener('visibilitychange',()=>{syncWakeLock()});
 let ac,metroTimer=0,metroOn=false,metroBeat=0,metroNext=0,metroBpm=80,metroSig=4,tapTimes=[];
 try{
  const sb=parseInt(localStorage.getItem('chordstand-bpm'),10);if(sb>=40&&sb<=220)metroBpm=sb;
@@ -2001,6 +2036,7 @@ function syncLearnMode(on){
  const lp=$('learnPane');
  if(lp)lp.hidden=!on||!isDesk();
  if(!on&&window.AChordLearn)window.AChordLearn.stop();
+ syncWakeLock();
 }
 function list(){
  if(tab==='learn'){
@@ -2028,15 +2064,18 @@ function list(){
 }
 function page(song){
  if(scroll)$('play').onclick();
+ songOpen=Boolean(song);
  if(!song){if(editDraft)editing(false,false);else flushSongSave()}
  if(isDesk()){
   $('lib').hidden=false;mainEl.hidden=false;document.querySelector('footer').hidden=false;
   if(song){mainEl.scrollTop=0;load()}else{menu=null;list()}
+  syncWakeLock();
   return;
  }
  $('lib').hidden=song;mainEl.hidden=!song;document.querySelector('footer').hidden=!song;
  window.scrollTo(0,0);
  if(song)load();else{menu=null;list()}
+ syncWakeLock();
 }
 $('list').onclick=async e=>{
  const b=e.target.closest('[data-a]');if(!b)return;
@@ -2822,6 +2861,7 @@ function openSlideshow(items,name){
  rebuildSlides(false);
  renderCurrentSlide();
  $('slidedlg').showModal();
+ syncWakeLock();
 }
 function slideStep(delta){
  const next=slideState.idx+delta;
@@ -3192,7 +3232,7 @@ $('slFs').onclick=()=>{
  else if(dlg.requestFullscreen)dlg.requestFullscreen().catch(()=>{});
 };
 $('slExit').onclick=()=>{setSlideDlMenu(false);if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});$('slidedlg').close()};
-$('slidedlg').addEventListener('close',()=>{setSlideDlMenu(false);slideEditSnapshot=null;if(document.fullscreenElement)document.exitFullscreen().catch(()=>{})});
+$('slidedlg').addEventListener('close',()=>{setSlideDlMenu(false);slideEditSnapshot=null;if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});syncWakeLock()});
 window.addEventListener('resize',()=>{if($('slidedlg').open){setSlideDlMenu(false);renderSlideStageOnly()}});
 let slTouchX=0,slTouchY=0;
 $('slStage').addEventListener('touchstart',e=>{slTouchX=e.touches[0].clientX;slTouchY=e.touches[0].clientY},{passive:true});
@@ -3287,6 +3327,7 @@ function syncLayoutMode(){
  if(isDesk()){$('lib').hidden=false;mainEl.hidden=false;document.querySelector('footer').hidden=false}
  if(tab==='learn'){syncLearnMode(true);if(window.AChordLearn)window.AChordLearn.render(getLearnCtx())}
  size();
+ syncWakeLock();
 }
 wideMQ.addEventListener('change',syncLayoutMode);
 deskMQ.addEventListener('change',syncLayoutMode);
