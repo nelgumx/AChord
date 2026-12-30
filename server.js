@@ -770,6 +770,7 @@ app.use('/api', (err, _req, res, _next) => {
 
 const publicFiles = new Set([
   '/index.html',
+  '/styles.css',
   '/manifest.json',
   '/sw.js',
   '/icon.png',
