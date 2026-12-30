@@ -25,6 +25,7 @@ import {
   where,
   orderBy,
   limit,
+  startAfter,
   serverTimestamp,
   writeBatch,
   increment
@@ -168,11 +169,23 @@ async function testConnection() {
 
 async function loadCloudSongs() {
   const path = 'songs';
+  const BATCH_SIZE = 200;
   try {
-    const q = query(collection(db, path), orderBy('updatedAt', 'desc'), limit(200));
-    const snap = await getDocs(q);
-    state.cloudSongs = snap.docs.map((d) => ({ id: d.id, ...d.data(), isStarter: false }));
-    state.usingStarterPreview = state.cloudSongs.length === 0;
+    const allSongs = [];
+    let lastDoc = null;
+    while (true) {
+      const q = lastDoc
+        ? query(collection(db, path), orderBy('updatedAt', 'desc'), startAfter(lastDoc), limit(BATCH_SIZE))
+        : query(collection(db, path), orderBy('updatedAt', 'desc'), limit(BATCH_SIZE));
+      const snap = await getDocs(q);
+      for (const d of snap.docs) {
+        allSongs.push({ id: d.id, ...d.data(), isStarter: false });
+      }
+      if (snap.docs.length < BATCH_SIZE) break;
+      lastDoc = snap.docs[snap.docs.length - 1];
+    }
+    state.cloudSongs = allSongs;
+    state.usingStarterPreview = allSongs.length === 0;
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
   }
@@ -180,14 +193,22 @@ async function loadCloudSongs() {
 
 async function loadSongStats() {
   const path = 'songStats';
+  const BATCH_SIZE = 200;
   try {
-    const q = query(collection(db, path), orderBy('favCount', 'desc'), limit(200));
-    const snap = await getDocs(q);
     const next = {};
-    snap.docs.forEach((d) => {
-      const n = Math.max(0, Math.floor(Number(d.data()?.favCount) || 0));
-      if (n > 0) next[d.id] = n;
-    });
+    let lastDoc = null;
+    while (true) {
+      const q = lastDoc
+        ? query(collection(db, path), orderBy('favCount', 'desc'), startAfter(lastDoc), limit(BATCH_SIZE))
+        : query(collection(db, path), orderBy('favCount', 'desc'), limit(BATCH_SIZE));
+      const snap = await getDocs(q);
+      for (const d of snap.docs) {
+        const n = Math.max(0, Math.floor(Number(d.data()?.favCount) || 0));
+        if (n > 0) next[d.id] = n;
+      }
+      if (snap.docs.length < BATCH_SIZE) break;
+      lastDoc = snap.docs[snap.docs.length - 1];
+    }
     state.songStats = next;
   } catch (error) {
     console.warn('Could not load song favorite counts:', error?.message || error);
