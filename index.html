@@ -4,7 +4,7 @@
 <title>AChord</title>
 <meta name="claude:search" content="A chord sheet editor for guitar players. Type or paste songs with chords above the words, then transpose, simplify, auto-scroll, tap a chord to see and hear guitar or ukulele shapes, and use a metronome and tuning tones. A guitar tabs and chords songbook.">
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;700&family=Poppins:wght@400;600;700&family=Courier+Prime:wght@400;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=6"><script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script><script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
+<link rel="stylesheet" href="styles.css?v=7"><script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script><script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.png?v=2">
 <meta name="theme-color" content="#17130F">
@@ -949,11 +949,28 @@ const mainEl=document.querySelector('main');
 const deskMQ=matchMedia('(min-width:900px)'),wideMQ=matchMedia('(min-width:1200px)');
 const isDesk=()=>deskMQ.matches;
 $('play').onclick=()=>{
- if(scroll){clearInterval(scroll);scroll=0;$('play').textContent='Scroll';syncWakeLock();return}
+ if(scroll){cancelAnimationFrame(scroll);scroll=0;$('play').textContent='Scroll';syncWakeLock();return}
  $('play').textContent='Pause';
  const sc=isDesk()?mainEl:null;
- y=sc?sc.scrollTop:scrollY;
- scroll=setInterval(()=>{y+=$('speed').value/20;if(sc){sc.scrollTop=y;if(sc.clientHeight+sc.scrollTop>=sc.scrollHeight-2)$('play').onclick()}else{window.scrollTo(0,y);if(innerHeight+scrollY>=document.body.scrollHeight-2)$('play').onclick()}},50);
+ y=sc?sc.scrollTop:window.scrollY;
+ let lastTs=0,lastApplied=y;
+ const speedEl=$('speed');
+ const step=ts=>{
+  if(!scroll)return;
+  if(!lastTs){lastTs=ts;scroll=requestAnimationFrame(step);return}
+  const dt=Math.min(0.1,Math.max(0,(ts-lastTs)/1000));
+  lastTs=ts;
+  const curPos=sc?sc.scrollTop:window.scrollY;
+  if(Math.abs(curPos-lastApplied)>4)y=curPos;
+  const maxY=sc?Math.max(0,sc.scrollHeight-sc.clientHeight):Math.max(0,Math.max(document.documentElement.scrollHeight,document.body.scrollHeight)-innerHeight);
+  y=Math.min(maxY,y+Number(speedEl.value)*dt);
+  if(sc)sc.scrollTop=y;
+  else window.scrollTo(0,y);
+  lastApplied=sc?sc.scrollTop:window.scrollY;
+  if(y>=maxY-1){scroll=0;$('play').textContent='Scroll';syncWakeLock();return}
+  scroll=requestAnimationFrame(step);
+ };
+ scroll=requestAnimationFrame(step);
  syncWakeLock();
 };
 let wakeLock=null,wakeLockPending=false,songOpen=false;
@@ -2431,30 +2448,31 @@ const rail=document.createElement('aside');rail.id='rail';rail.setAttribute('ari
 const railHead=document.createElement('div');railHead.id='railHead';
 railHead.innerHTML='<span>Chord shapes</span><small id="railInstr">Guitar</small>';
 rail.append(railHead);
-const viewWrap=document.createElement('div');viewWrap.id='viewWrap';
-const viewSizer=document.createElement('div');viewSizer.id='viewSizer';
+var viewWrap=document.createElement('div');viewWrap.id='viewWrap';
+var viewSizer=document.createElement('div');viewSizer.id='viewSizer';
 viewSizer.append($('view'));
 viewWrap.append(viewSizer);
 sheetPane.append($('editBar'),viewWrap,$('src'),$('songBottom'));
 stage.append(sheetPane,rail);
 pin.after(stage);
-const songZoomPill=document.createElement('button');
+var songZoomPill=document.createElement('button');
 songZoomPill.type='button';songZoomPill.id='songZoomPill';songZoomPill.hidden=true;
 songZoomPill.setAttribute('aria-label','Reset song zoom to 100%');
 document.body.append(songZoomPill);
 const SONG_ZOOM_KEY='aechord-song-body-zoom',SONG_ZOOM_MIN=0.25,SONG_ZOOM_MAX=2.5;
 const clampSongZoom=z=>{const n=Number(z);return Number.isFinite(n)?Math.min(SONG_ZOOM_MAX,Math.max(SONG_ZOOM_MIN,Math.round(n*1000)/1000)):1};
-let songZoom=1,viewBaseW=0,viewBaseH=0;
+var songZoom=1,viewBaseW=0,viewBaseH=0;
 try{const r=localStorage.getItem(SONG_ZOOM_KEY);if(r!=null&&r!=='')songZoom=clampSongZoom(r)}catch(e){}
 function saveSongZoom(z){try{localStorage.setItem(SONG_ZOOM_KEY,String(clampSongZoom(z)))}catch(e){}}
 function syncSongZoomPill(){
+ if(!viewWrap||!songZoomPill)return;
  const show=!viewWrap.hidden&&!mainEl.hidden&&tab!=='learn'&&Math.abs(songZoom-1)>=0.015;
  songZoomPill.hidden=!show;
  if(show)songZoomPill.textContent=Math.round(songZoom*100)+'% · Reset';
 }
 function measureViewBase(){
  const v=$('view');
- if(v.hidden||viewWrap.hidden){viewBaseW=0;viewBaseH=0;return}
+ if(!viewWrap||!v||v.hidden||viewWrap.hidden){viewBaseW=0;viewBaseH=0;return}
  const wrapW=viewWrap.clientWidth||0;
  v.style.transform='';
  v.style.width='';
@@ -2469,7 +2487,7 @@ function measureViewBase(){
 }
 function renderSongZoom(){
  const v=$('view');
- if(v.hidden||viewWrap.hidden){syncSongZoomPill();return}
+ if(!viewWrap||!viewSizer||!v||v.hidden||viewWrap.hidden){syncSongZoomPill();return}
  if(Math.abs(songZoom-1)<0.005){
   v.style.transform='';
   v.style.width='';
@@ -2492,7 +2510,7 @@ function renderSongZoom(){
  syncSongZoomPill();
 }
 function refreshSongZoom(){
- if(!viewWrap||viewWrap.hidden)return;
+ if(!viewWrap||!viewSizer||!songZoomPill||viewWrap.hidden)return;
  measureViewBase();
  renderSongZoom();
 }
@@ -2513,6 +2531,8 @@ function applySongZoom(rawNext,anchorX,anchorY){
   const targetLeft=newRect.left+fracX*newRect.width;
   if(viewWrap.scrollWidth>viewWrap.clientWidth+1){
    viewWrap.scrollLeft=Math.max(0,viewWrap.scrollLeft+(targetLeft-useX));
+  }else{
+   viewWrap.scrollLeft=0;
   }
  }
  if(oldRect.height>0&&Number.isFinite(anchorY)){
