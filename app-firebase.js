@@ -26,7 +26,8 @@ import {
   orderBy,
   limit,
   serverTimestamp,
-  writeBatch
+  writeBatch,
+  increment
 } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-firestore.js';
 
 const ADMIN_EMAIL = 'hertznel@gmail.com';
@@ -112,6 +113,7 @@ const state = {
   cloudSongs: [],
   usingStarterPreview: false,
   favoriteIds: new Set(),
+  songStats: {},
   playlists: [],
   songRequests: [],
   lastProfileSig: ''
@@ -133,6 +135,7 @@ export function getPublicState() {
     cloudSongs: state.cloudSongs,
     usingStarterPreview: state.usingStarterPreview,
     favoriteIds: state.favoriteIds,
+    songStats: state.songStats,
     playlists: state.playlists,
     songRequests: state.songRequests
   };
@@ -172,6 +175,22 @@ async function loadCloudSongs() {
     state.usingStarterPreview = state.cloudSongs.length === 0;
   } catch (error) {
     handleFirestoreError(error, OperationType.LIST, path);
+  }
+}
+
+async function loadSongStats() {
+  const path = 'songStats';
+  try {
+    const q = query(collection(db, path), orderBy('favCount', 'desc'), limit(200));
+    const snap = await getDocs(q);
+    const next = {};
+    snap.docs.forEach((d) => {
+      const n = Math.max(0, Math.floor(Number(d.data()?.favCount) || 0));
+      if (n > 0) next[d.id] = n;
+    });
+    state.songStats = next;
+  } catch (error) {
+    console.warn('Could not load song favorite counts:', error?.message || error);
   }
 }
 
@@ -314,7 +333,7 @@ async function init() {
   testConnection();
 
   try {
-    await loadCloudSongs();
+    await Promise.all([loadCloudSongs(), loadSongStats()]);
   } catch (err) {
     console.warn('Could not load cloud songs yet:', err);
   }
@@ -608,25 +627,55 @@ const aeCloud = {
     return { updated: done };
   },
 
-  // --- User Favorites ---
+  // --- User Favorites (atomic with public /songStats/{songId} counter) ---
   async setFavorite(songId, on) {
     if (!state.user || !state.isVerified) throw new Error('Sign in with a verified email to save favorites.');
     const sid = safeId(songId, 'song');
     const uid = state.user.uid;
     const path = `users/${uid}/favorites/${sid}`;
     try {
-      const ref = doc(db, 'users', uid, 'favorites', sid);
+      const favRef = doc(db, 'users', uid, 'favorites', sid);
+      const statRef = doc(db, 'songStats', sid);
+      const [favSnap, statSnap] = await Promise.all([getDoc(favRef), getDoc(statRef)]);
+      const batch = writeBatch(db);
+      let delta = 0;
+
       if (on) {
-        await setDoc(ref, {
+        if (favSnap.exists()) {
+          state.favoriteIds.add(sid);
+          emit();
+          return;
+        }
+        batch.set(favRef, {
           songId: sid,
           ownerId: uid,
           createdAt: serverTimestamp()
         });
-        state.favoriteIds.add(sid);
+        if (statSnap.exists()) {
+          batch.update(statRef, { favCount: increment(1), updatedAt: serverTimestamp() });
+        } else {
+          batch.set(statRef, { songId: sid, favCount: 1, updatedAt: serverTimestamp() });
+        }
+        delta = 1;
       } else {
-        await deleteDoc(ref);
-        state.favoriteIds.delete(sid);
+        if (!favSnap.exists()) {
+          state.favoriteIds.delete(sid);
+          emit();
+          return;
+        }
+        batch.delete(favRef);
+        if (statSnap.exists() && Number(statSnap.data()?.favCount || 0) > 0) {
+          batch.update(statRef, { favCount: increment(-1), updatedAt: serverTimestamp() });
+          delta = -1;
+        }
       }
+
+      await batch.commit();
+      if (on) state.favoriteIds.add(sid);
+      else state.favoriteIds.delete(sid);
+      const nextCount = Math.max(0, (Number(state.songStats[sid]) || 0) + delta);
+      if (nextCount > 0) state.songStats[sid] = nextCount;
+      else delete state.songStats[sid];
       emit();
     } catch (error) {
       handleFirestoreError(error, on ? OperationType.CREATE : OperationType.DELETE, path);

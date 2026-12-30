@@ -310,6 +310,29 @@
         }
       },
       "required": ["uid", "displayName", "bestScore", "bestStreak", "totalCorrect", "roundsPlayed", "lastMode", "lastLevel", "lastInst", "createdAt", "updatedAt"]
+    },
+    "SongStat": {
+      "title": "SongStat",
+      "description": "Public aggregate favorite counter for a song (zero PII). Updated atomically in lockstep with /users/{userId}/favorites/{songId}.",
+      "type": "object",
+      "properties": {
+        "songId": {
+          "type": "string",
+          "description": "ID of the referenced song document in /songs.",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "favCount": {
+          "type": "integer",
+          "description": "Total number of users who have favorited this song (0 to 1000000)."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the favorite count was last updated."
+        }
+      },
+      "required": ["songId", "favCount", "updatedAt"]
     }
   },
   "firestore": {
@@ -344,6 +367,10 @@
     "/quizScores/{userId}": {
       "schema": { "$ref": "QuizScore" },
       "description": "Public Learn Quiz leaderboard with one document per verified user; no email PII, monotonic bounded score updates by owner only."
+    },
+    "/songStats/{songId}": {
+      "schema": { "$ref": "SongStat" },
+      "description": "Public aggregate favorite counts per song for Top rated sorting; atomic +/-1 updates tied to user favorites."
     }
   }
 }

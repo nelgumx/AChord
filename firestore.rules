@@ -137,6 +137,14 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidSongStat(data, songId) {
+      return data.keys().hasAll(['songId', 'favCount', 'updatedAt'])
+        && data.keys().hasOnly(['songId', 'favCount', 'updatedAt'])
+        && data.songId is string && data.songId == songId && isValidId(data.songId)
+        && data.favCount is int && data.favCount >= 0 && data.favCount <= 1000000
+        && data.updatedAt is timestamp;
+    }
+
     // ---------------------------------------------------------
     // /songs/{songId} — Public read-only catalog; admin writes only
     // ---------------------------------------------------------
@@ -343,6 +351,45 @@ service cloud.firestore {
       allow delete: if isVerifiedUser()
         && isValidId(userId)
         && (userId == request.auth.uid || isAdmin());
+    }
+
+    // ---------------------------------------------------------
+    // /songStats/{songId} — Public aggregate favorite counts (atomic with user favorites)
+    // ---------------------------------------------------------
+    match /songStats/{songId} {
+      allow get: if isValidId(songId);
+      allow list: if true;
+
+      allow create: if isVerifiedUser()
+        && isValidId(songId)
+        && isValidSongStat(incoming(), songId)
+        && incoming().favCount == 1
+        && incoming().updatedAt == request.time
+        && exists(/databases/$(database)/documents/songs/$(songId))
+        && !exists(/databases/$(database)/documents/users/$(request.auth.uid)/favorites/$(songId))
+        && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/favorites/$(songId));
+
+      allow update: if isValidSongStat(incoming(), songId)
+        && isVerifiedUser()
+        && isValidId(songId)
+        && incoming().songId == existing().songId
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['favCount', 'updatedAt'])
+        && (
+          (
+            incoming().favCount == existing().favCount + 1
+            && !exists(/databases/$(database)/documents/users/$(request.auth.uid)/favorites/$(songId))
+            && existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/favorites/$(songId))
+          )
+          || (
+            incoming().favCount == existing().favCount - 1
+            && incoming().favCount >= 0
+            && exists(/databases/$(database)/documents/users/$(request.auth.uid)/favorites/$(songId))
+            && !existsAfter(/databases/$(database)/documents/users/$(request.auth.uid)/favorites/$(songId))
+          )
+        );
+
+      allow delete: if isVerifiedUser() && isValidId(songId) && isAdmin();
     }
   }
 }
