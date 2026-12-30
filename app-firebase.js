@@ -43,7 +43,8 @@ const LIMITS = {
   PLAYLIST_SONGS: 100,
   REQ_NOTE: 300,
   COMMENT_NAME: 80,
-  COMMENT_TEXT: 500
+  COMMENT_TEXT: 500,
+  QUIZ_NAME: 80
 };
 
 export const OperationType = Object.freeze({
@@ -904,6 +905,98 @@ const aeCloud = {
       return await aeCloud.loadSongComments(sid);
     } catch (error) {
       handleFirestoreError(error, OperationType.DELETE, path);
+    }
+  },
+
+  // --- Learn Quiz Leaderboard (1 doc per verified user, no email PII) ---
+  async loadQuizLeaderboard() {
+    const path = 'quizScores';
+    try {
+      const q = query(collection(db, path), orderBy('bestScore', 'desc'), limit(50));
+      const snap = await getDocs(q);
+      const rows = snap.docs.map((d) => {
+        const data = d.data();
+        const bestScore = Math.max(0, Math.min(10, Math.floor(Number(data.bestScore) || 0)));
+        const bestStreak = Math.max(0, Math.min(1000, Math.floor(Number(data.bestStreak) || 0)));
+        const totalCorrect = Math.max(0, Math.min(100000, Math.floor(Number(data.totalCorrect) || 0)));
+        const roundsPlayed = Math.max(1, Math.min(10000, Math.floor(Number(data.roundsPlayed) || 1)));
+        return {
+          uid: String(data.uid || d.id),
+          displayName: String(data.displayName || 'Player'),
+          bestScore,
+          bestStreak,
+          totalCorrect,
+          roundsPlayed,
+          lastMode: ['mixed', 'visual', 'ear'].includes(data.lastMode) ? data.lastMode : 'mixed',
+          lastLevel: ['starter', 'majmin', 'all'].includes(data.lastLevel) ? data.lastLevel : 'starter',
+          lastInst: ['g', 'u', 'p'].includes(data.lastInst) ? data.lastInst : 'g',
+          updatedAt: data.updatedAt || data.createdAt || null
+        };
+      });
+      rows.sort((a, b) =>
+        (b.bestScore - a.bestScore) ||
+        (b.bestStreak - a.bestStreak) ||
+        (b.totalCorrect - a.totalCorrect) ||
+        a.displayName.localeCompare(b.displayName)
+      );
+      return rows.slice(0, 25);
+    } catch (error) {
+      handleFirestoreError(error, OperationType.LIST, path);
+    }
+  },
+
+  async saveQuizScore({ roundScore = 0, roundStreak = 0, mode = 'mixed', level = 'starter', inst = 'g' }) {
+    if (!state.user || !state.isVerified) {
+      throw new Error('Sign in with a verified email to save your score.');
+    }
+    const uid = state.user.uid;
+    const cleanScore = Math.max(0, Math.min(10, Math.floor(Number(roundScore) || 0)));
+    const cleanStreak = Math.max(0, Math.min(10, Math.floor(Number(roundStreak) || 0)));
+    const cleanMode = ['mixed', 'visual', 'ear'].includes(mode) ? mode : 'mixed';
+    const cleanLevel = ['starter', 'majmin', 'all'].includes(level) ? level : 'starter';
+    const cleanInst = ['g', 'u', 'p'].includes(inst) ? inst : 'g';
+    const rawEmail = String(state.user.email || '');
+    const fallbackName = rawEmail.includes('@') ? rawEmail.split('@')[0] : 'Player';
+    const displayName = clampStr(String(state.user.displayName || fallbackName).trim() || 'Player', LIMITS.QUIZ_NAME);
+    const path = `quizScores/${uid}`;
+    const ref = doc(db, 'quizScores', uid);
+    try {
+      const existing = await getDoc(ref);
+      if (existing.exists()) {
+        const cur = existing.data();
+        const nextBestScore = Math.max(Math.min(10, Number(cur.bestScore) || 0), cleanScore);
+        const nextBestStreak = Math.max(Math.min(1000, Number(cur.bestStreak) || 0), cleanStreak);
+        const nextTotal = Math.min(100000, Math.max(0, Number(cur.totalCorrect) || 0) + cleanScore);
+        const nextRounds = Math.min(10000, Math.max(1, Number(cur.roundsPlayed) || 1) + 1);
+        await updateDoc(ref, {
+          displayName,
+          bestScore: nextBestScore,
+          bestStreak: nextBestStreak,
+          totalCorrect: nextTotal,
+          roundsPlayed: nextRounds,
+          lastMode: cleanMode,
+          lastLevel: cleanLevel,
+          lastInst: cleanInst,
+          updatedAt: serverTimestamp()
+        });
+      } else {
+        await setDoc(ref, {
+          uid,
+          displayName,
+          bestScore: cleanScore,
+          bestStreak: cleanStreak,
+          totalCorrect: cleanScore,
+          roundsPlayed: 1,
+          lastMode: cleanMode,
+          lastLevel: cleanLevel,
+          lastInst: cleanInst,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp()
+        });
+      }
+      return await aeCloud.loadQuizLeaderboard();
+    } catch (error) {
+      handleFirestoreError(error, OperationType.WRITE, path);
     }
   }
 };

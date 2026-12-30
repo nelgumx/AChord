@@ -258,8 +258,30 @@
     { id: 'basics', title: 'Chord Basics', sub: 'Major, minor, 7ths & sus explained' },
     { id: 'progressions', title: 'Progressions', sub: 'Play-along chord loops by key' },
     { id: 'scales', title: 'Scales & Keys', sub: 'Notes, keyboard & chords in key' },
-    { id: 'reading', title: 'Rhythm & Reading', sub: 'Charts, strumming & capo guide' }
+    { id: 'reading', title: 'Rhythm & Reading', sub: 'Charts, strumming & capo guide' },
+    { id: 'quiz', title: 'Quiz', sub: 'Chord memory & leaderboard' }
   ];
+
+  const GAME_KEY = 'aechord-learn-game-best';
+  const GAME_TOTAL = 10;
+  const GAME_POOLS = {
+    starter: ['C', 'D', 'E', 'F', 'G', 'A', 'Am', 'Dm', 'Em', 'G7', 'C7', 'D7', 'A7', 'E7'],
+    majmin: ROOTS.flatMap(r => [r, r + 'm']),
+    all: ROOTS.flatMap(r => QUAL_DEFS.map(q => r + q.key))
+  };
+
+  function loadGameBest() {
+    try {
+      const raw = JSON.parse(localStorage.getItem(GAME_KEY) || '{}');
+      return { streak: Number(raw.streak) || 0, score: Number(raw.score) || 0 };
+    } catch (_) {
+      return { streak: 0, score: 0 };
+    }
+  }
+
+  function saveGameBest(best) {
+    try { localStorage.setItem(GAME_KEY, JSON.stringify(best)); } catch (_) {}
+  }
 
   const state = {
     section: 'charts',
@@ -274,7 +296,29 @@
     scaleType: 'major',
     scaleActiveMidi: -1,
     strumPlaying: -1,
-    strumStep: -1
+    strumStep: -1,
+    game: {
+      mode: 'mixed', // mixed | visual | ear
+      level: 'starter', // starter | majmin | all
+      phase: 'idle', // idle | playing | summary
+      round: 0,
+      score: 0,
+      streak: 0,
+      roundBestStreak: 0,
+      target: '',
+      promptType: 'visual', // visual | ear
+      options: [],
+      picked: '',
+      missed: [],
+      best: loadGameBest(),
+      recent: [],
+      saveStatus: '', // '' | 'saving' | 'saved' | 'error'
+      saveError: '',
+      leaderboard: [],
+      boardLoading: false,
+      boardLoaded: false,
+      boardError: ''
+    }
   };
 
   let playTimer = 0;
@@ -473,12 +517,12 @@
     const posFrets = frets.filter(x => x > 0);
     const hi = posFrets.length ? Math.max(...posFrets) : 0;
     const lo = posFrets.length ? Math.min(...posFrets) : 1;
-    const base = hi > 4 ? lo : 1;
+    const base = (hi > 4 || lo >= 3) ? lo : 1;
     const nFrets = Math.max(4, hi - base + 1);
 
     const dy = compact ? 10 : 16;
     const dx = compact ? 14 : 26;
-    const x0 = compact ? (base > 1 ? 19 : 7) : (showLabels ? 24 : 12);
+    const x0 = compact ? (base > 1 ? 21 : 7) : (showLabels ? 24 : 12);
     const y0 = compact ? 7 : 18;
     const w = nFrets * dx;
     const h = (nStr - 1) * dy;
@@ -497,13 +541,13 @@
       s += `<line x1="${x}" y1="${y0}" x2="${x}" y2="${y0 + h}" class="${isNut ? 'lc-nut' : 'lc-fret'}"/>`;
     }
     if (base > 1) {
-      s += `<text x="${compact ? x0 - 4 : x0 + dx / 2}" y="${compact ? y0 + 7 : y0 - 6}" font-size="${compact ? 7.2 : 10}" font-weight="700" text-anchor="${compact ? 'end' : 'middle'}" class="lc-txt">${base}fr</text>`;
+      s += `<text x="${compact ? x0 - 4 : x0 + dx / 2}" y="${compact ? y0 + 7 : y0 - 6}" font-size="${compact ? 7.6 : 10}" font-weight="${compact ? 500 : 600}" stroke="none" text-anchor="${compact ? 'end' : 'middle'}" class="lc-txt">${base}fr</text>`;
     }
     if (showLabels && !compact) {
       for (let r = 0; r < nStr; r++) {
         const si = nStr - 1 - r;
         const y = y0 + r * dy;
-        s += `<text x="${x0 - 11}" y="${y + 3.5}" font-size="9.5" text-anchor="middle" class="lc-soft">${labels[si]}</text>`;
+        s += `<text x="${x0 - 11}" y="${y + 3.5}" font-size="9.5" font-weight="500" stroke="none" text-anchor="middle" class="lc-soft">${labels[si]}</text>`;
       }
     }
 
@@ -516,13 +560,13 @@
       const by1 = y0 + rTop * dy;
       const by2 = y0 + rBot * dy;
       const bw = compact ? 6.8 : 12.2;
-      s += `<rect x="${bx - bw / 2}" y="${by1 - bw / 2}" width="${bw}" height="${(by2 - by1) + bw}" rx="${bw / 2}" class="lc-dot"/>`;
+      s += `<rect x="${bx - bw / 2}" y="${by1 - bw / 2}" width="${bw}" height="${(by2 - by1) + bw}" rx="${bw / 2}" stroke="none" class="lc-dot"/>`;
       barreCovered = new Set();
       for (let si = barre.from; si <= barre.to; si++) {
         if (frets[si] === barre.fret) barreCovered.add(si);
       }
       if (fingerNums && !compact) {
-        s += `<text x="${bx}" y="${(by1 + by2) / 2 + 3.5}" font-size="9.5" font-weight="700" text-anchor="middle" class="lc-dot-txt">1</text>`;
+        s += `<text x="${bx}" y="${(by1 + by2) / 2 + 3.5}" font-size="9" font-weight="600" stroke="none" text-anchor="middle" class="lc-dot-txt">1</text>`;
       }
     }
 
@@ -535,12 +579,12 @@
         if (barreCovered && barreCovered.has(si)) continue;
         const cx = x0 + (v - base + 0.5) * dx;
         const rad = compact ? 3.5 : 6.4;
-        s += `<circle cx="${cx}" cy="${y}" r="${rad}" class="lc-dot"/>`;
+        s += `<circle cx="${cx}" cy="${y}" r="${rad}" stroke="none" class="lc-dot"/>`;
         if (fMap && fMap[si] && !compact) {
-          s += `<text x="${cx}" y="${y + 3.3}" font-size="9" font-weight="700" text-anchor="middle" class="lc-dot-txt">${fMap[si]}</text>`;
+          s += `<text x="${cx}" y="${y + 3.3}" font-size="8.8" font-weight="600" stroke="none" text-anchor="middle" class="lc-dot-txt">${fMap[si]}</text>`;
         }
       } else {
-        s += `<text x="${x0 + w + (compact ? 7.5 : 13)}" y="${y + (compact ? 3 : 4)}" font-size="${compact ? 8.5 : 12.5}" font-weight="${v === 0 ? '600' : '700'}" text-anchor="middle" class="${v === 0 ? 'lc-open' : 'lc-mute'}">${v === 0 ? '○' : '×'}</text>`;
+        s += `<text x="${x0 + w + (compact ? 7.5 : 13)}" y="${y + (compact ? 3 : 4)}" font-size="${compact ? 8.5 : 12}" font-weight="${v === 0 ? '500' : '600'}" stroke="none" text-anchor="middle" class="${v === 0 ? 'lc-open' : 'lc-mute'}">${v === 0 ? '○' : '×'}</text>`;
       }
     }
     return `<svg class="lc-svg${compact ? ' is-compact' : ''}" viewBox="0 0 ${vw} ${vh}" width="${vw}" height="${vh}" aria-hidden="true">${s}</svg>`;
@@ -646,21 +690,22 @@
 
     let gridHtml = '';
     if (state.chartRoot === 'ALL') {
-      const head = `<div class="lc-row lc-head"><div class="lc-root-cell">Key</div>${QUAL_DEFS.map(q => `<div class="lc-q-head">${q.label}</div>`).join('')}</div>`;
+      const isPiano = state.inst === 'p';
+      const head = `<thead><tr class="lc-head"><th class="lc-root-cell">Key</th>${QUAL_DEFS.map(q => `<th class="lc-q-head">${q.label}</th>`).join('')}</tr></thead>`;
       const rows = rootsToShow.map(r => {
         const alt = FLAT_NAMES[r] ? `<small>${FLAT_NAMES[r]}</small>` : '';
         const cells = QUAL_DEFS.map(q => {
           const canon = r + q.key;
           const disp = displayChordName(r, q.key);
           const active = state.selectedChord === canon ? ' is-active' : '';
-          return `<button type="button" class="lc-cell${active}" data-la="pickChord" data-c="${canon}" aria-label="Play ${disp}">
+          return `<td class="lc-td"><button type="button" class="lc-cell${active}" data-la="pickChord" data-c="${canon}" aria-label="Play ${disp}">
             <span class="lc-name">${disp}</span>
             ${renderChordDiagram(canon, state.inst, true, false)}
-          </button>`;
+          </button></td>`;
         }).join('');
-        return `<div class="lc-row"><div class="lc-root-cell"><span>${r}</span>${alt}</div>${cells}</div>`;
+        return `<tr><th class="lc-root-cell" scope="row"><span>${r}</span>${alt}</th>${cells}</tr>`;
       }).join('');
-      gridHtml = `<div class="lc-scroll"><div class="lc-matrix">${head}${rows}</div></div>`;
+      gridHtml = `<div class="lc-scroll"><table class="lc-matrix${isPiano ? ' is-piano' : ''}">${head}<tbody>${rows}</tbody></table></div>`;
     } else {
       const r = state.chartRoot;
       gridHtml = `<div class="lc-cards">${QUAL_DEFS.map(q => {
@@ -931,7 +976,379 @@
     `;
   }
 
+  function shuffle(arr) {
+    const a = arr.slice();
+    for (let i = a.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      const tmp = a[i]; a[i] = a[j]; a[j] = tmp;
+    }
+    return a;
+  }
+
+  function prettyChord(name) {
+    return String(name || '').replace(/aug$/, '+');
+  }
+
+  function buildGameOptions(target, pool) {
+    const t = parseChord(target);
+    const sameRoot = pool.filter(c => c !== target && parseChord(c).root === t.root);
+    const sameQual = pool.filter(c => c !== target && parseChord(c).qual === t.qual && parseChord(c).root !== t.root);
+    const rest = pool.filter(c => c !== target && !sameRoot.includes(c) && !sameQual.includes(c));
+    const picks = [target];
+    for (const bucket of [shuffle(sameRoot), shuffle(sameQual), shuffle(rest)]) {
+      for (const item of bucket) {
+        if (picks.length >= 4) break;
+        if (!picks.includes(item)) picks.push(item);
+      }
+      if (picks.length >= 4) break;
+    }
+    return shuffle(picks);
+  }
+
+  function nextGameQuestion(playNow) {
+    const g = state.game;
+    const pool = GAME_POOLS[g.level] || GAME_POOLS.starter;
+    const candidates = pool.filter(c => !g.recent.includes(c));
+    const pickFrom = candidates.length ? candidates : pool;
+    const target = pickFrom[Math.floor(Math.random() * pickFrom.length)];
+    g.target = target;
+    g.recent = [...g.recent.slice(-4), target];
+    g.options = buildGameOptions(target, pool);
+    g.picked = '';
+    g.promptType = g.mode === 'mixed'
+      ? (g.round % 2 === 0 ? 'visual' : 'ear')
+      : g.mode;
+    if (playNow && g.promptType === 'ear') {
+      playChord(target, state.inst, false);
+    }
+  }
+
+  function startGame() {
+    stopPlayback();
+    const g = state.game;
+    g.phase = 'playing';
+    g.round = 1;
+    g.score = 0;
+    g.streak = 0;
+    g.roundBestStreak = 0;
+    g.missed = [];
+    g.recent = [];
+    g.saveStatus = '';
+    g.saveError = '';
+    nextGameQuestion(true);
+  }
+
+  function getCloudState() {
+    return (window.aeCloud && typeof window.aeCloud.getState === 'function')
+      ? window.aeCloud.getState()
+      : null;
+  }
+
+  async function loadLeaderboard(ctx, force) {
+    const g = state.game;
+    if (!window.aeCloud || typeof window.aeCloud.loadQuizLeaderboard !== 'function') return;
+    if (g.boardLoading) return;
+    if (g.boardLoaded && !force) return;
+    g.boardLoading = true;
+    g.boardError = '';
+    rerender(ctx);
+    try {
+      const rows = await window.aeCloud.loadQuizLeaderboard();
+      g.leaderboard = Array.isArray(rows) ? rows : [];
+      g.boardLoaded = true;
+    } catch (err) {
+      g.boardError = 'Could not load leaderboard right now.';
+      console.warn('Quiz leaderboard error:', err);
+    } finally {
+      g.boardLoading = false;
+      if (state.section === 'quiz') rerender(ctx);
+    }
+  }
+
+  async function saveRoundScore(ctx) {
+    const g = state.game;
+    const cs = getCloudState();
+    if (!cs || !cs.user || !cs.isVerified) return;
+    if (!window.aeCloud || typeof window.aeCloud.saveQuizScore !== 'function') return;
+    if (g.saveStatus === 'saving' || g.saveStatus === 'saved') return;
+    g.saveStatus = 'saving';
+    g.saveError = '';
+    rerender(ctx);
+    try {
+      const rows = await window.aeCloud.saveQuizScore({
+        roundScore: g.score,
+        roundStreak: g.roundBestStreak,
+        mode: g.mode,
+        level: g.level,
+        inst: state.inst
+      });
+      if (Array.isArray(rows)) {
+        g.leaderboard = rows;
+        g.boardLoaded = true;
+      }
+      g.saveStatus = 'saved';
+    } catch (err) {
+      g.saveStatus = 'error';
+      g.saveError = 'Could not save score online. Check your connection and try again.';
+      console.warn('Quiz score save error:', err);
+    }
+    if (state.section === 'quiz') rerender(ctx);
+  }
+
+  function finishQuizRound(ctx) {
+    const g = state.game;
+    g.phase = 'summary';
+    g.saveStatus = '';
+    g.saveError = '';
+    const cs = getCloudState();
+    if (cs && cs.user && cs.isVerified) {
+      saveRoundScore(ctx);
+    } else if (!g.boardLoaded) {
+      loadLeaderboard(ctx, false);
+    }
+  }
+
+  function renderLeaderboardHtml() {
+    const g = state.game;
+    const cs = getCloudState();
+    const user = cs && cs.user ? cs.user : null;
+    const verified = Boolean(cs && cs.isVerified);
+    const hasCloud = Boolean(window.aeCloud && typeof window.aeCloud.loadQuizLeaderboard === 'function');
+
+    let ctaHtml = '';
+    if (hasCloud && !user) {
+      ctaHtml = `<div class="lg-auth-bar">
+        <span>Sign in to save your score and compete on the leaderboard.</span>
+        <button type="button" class="lr-primary" data-la="quizSignIn">Sign in</button>
+      </div>`;
+    } else if (hasCloud && user && !verified) {
+      ctaHtml = `<div class="lg-auth-bar">
+        <span>Verify your email to record your score on the leaderboard.</span>
+        <button type="button" data-la="quizSignIn">Open account</button>
+      </div>`;
+    }
+
+    let bodyHtml = '';
+    if (g.boardLoading && !g.leaderboard.length) {
+      bodyHtml = `<div class="lg-board-empty">Loading leaderboard…</div>`;
+    } else if (g.boardError && !g.leaderboard.length) {
+      bodyHtml = `<div class="lg-board-empty">${esc(g.boardError)}</div>`;
+    } else if (!g.leaderboard.length) {
+      bodyHtml = `<div class="lg-board-empty">No scores recorded yet. Finish a round while signed in to take the #1 spot!</div>`;
+    } else {
+      const myUid = user ? user.uid : '';
+      const rows = g.leaderboard.map((row, idx) => {
+        const isMe = myUid && row.uid === myUid;
+        return `<tr class="${isMe ? 'is-me' : ''}">
+          <td class="lg-rank">${idx + 1}</td>
+          <td class="lg-player">${esc(row.displayName)}${isMe ? ' <span class="lg-you">You</span>' : ''}</td>
+          <td class="lg-num"><strong>${row.bestScore}</strong>/10</td>
+          <td class="lg-num">${row.bestStreak}</td>
+          <td class="lg-num">${row.totalCorrect}</td>
+          <td class="lg-num lg-hide-sm">${row.roundsPlayed}</td>
+        </tr>`;
+      }).join('');
+      bodyHtml = `<div class="lr-table-wrap">
+        <table class="lr-table lg-board-table">
+          <thead><tr><th>#</th><th>Player</th><th class="lg-num">Best</th><th class="lg-num">Streak</th><th class="lg-num">Total</th><th class="lg-num lg-hide-sm">Rounds</th></tr></thead>
+          <tbody>${rows}</tbody>
+        </table>
+      </div>`;
+    }
+
+    return `<section class="lg-board">
+      <div class="lg-board-head">
+        <div>
+          <h3>Leaderboard</h3>
+          <p class="lr-sub">Top players ranked by best round, streak, and total correct chords.</p>
+        </div>
+        ${hasCloud ? `<button type="button" data-la="quizRefreshBoard"${g.boardLoading ? ' disabled' : ''}>${g.boardLoading ? 'Refreshing…' : 'Refresh'}</button>` : ''}
+      </div>
+      ${ctaHtml}
+      ${bodyHtml}
+    </section>`;
+  }
+
+  function renderGameHtml() {
+    const g = state.game;
+    const cs = getCloudState();
+    const user = cs && cs.user ? cs.user : null;
+    const verified = Boolean(cs && cs.isVerified);
+    const modeBtns = [
+      { id: 'mixed', label: 'Mixed' },
+      { id: 'visual', label: 'Visual' },
+      { id: 'ear', label: 'Ear (Sound)' }
+    ].map(m => `<button type="button" data-la="gameMode" data-v="${m.id}" aria-pressed="${g.mode === m.id}">${m.label}</button>`).join('');
+
+    const lvlBtns = [
+      { id: 'starter', label: 'Starter (14)' },
+      { id: 'majmin', label: 'Major & Minor (24)' },
+      { id: 'all', label: 'All Shapes (132)' }
+    ].map(l => `<button type="button" data-la="gameLevel" data-v="${l.id}" aria-pressed="${g.level === l.id}">${l.label}</button>`).join('');
+
+    const bestLine = `<div class="lg-stats">
+      <div><span>Score</span><strong>${g.phase === 'idle' ? '0' : g.score}<small>/${GAME_TOTAL}</small></strong></div>
+      <div><span>Streak</span><strong>${g.streak}</strong></div>
+      <div><span>Best streak</span><strong>${g.best.streak}</strong></div>
+      <div><span>High score</span><strong>${g.best.score}<small>/${GAME_TOTAL}</small></strong></div>
+    </div>`;
+
+    if (g.phase === 'idle') {
+      return `
+        <div class="lr-head">
+          <div>
+            <h2>Quiz</h2>
+            <p class="lr-sub">Spot chords by diagram, train your ear by sound, or mix both in a quick ${GAME_TOTAL}-chord round.</p>
+          </div>
+          ${instBarHtml()}
+        </div>
+        ${bestLine}
+        <div class="lg-setup">
+          <div class="lg-setup-row">
+            <span class="lr-filter-lbl">Challenge</span>
+            <div class="lr-filter-bar">${modeBtns}</div>
+          </div>
+          <div class="lg-setup-row">
+            <span class="lr-filter-lbl">Chord pool</span>
+            <div class="lr-filter-bar">${lvlBtns}</div>
+          </div>
+          <div class="lg-start-wrap">
+            <button type="button" class="lr-primary lg-start-btn" data-la="gameStart">Start ${GAME_TOTAL}-chord quiz</button>
+            <p class="lg-hint">Tip: Use keys <strong>1–4</strong> to answer, <strong>R</strong> to replay sound, and <strong>Enter</strong> for next chord.</p>
+          </div>
+        </div>
+        ${renderLeaderboardHtml()}
+      `;
+    }
+
+    if (g.phase === 'summary') {
+      const pct = Math.round((g.score / GAME_TOTAL) * 100);
+      const uniqueMissed = [...new Set(g.missed)];
+      const reviewHtml = uniqueMissed.length
+        ? `<div class="lr-subhead">
+            <h3>Practice the chords you missed</h3>
+            <p>Tap any card below to hear it and lock the shape into memory.</p>
+          </div>
+          <div class="lc-cards">${uniqueMissed.map(c => {
+            const info = getChordNotes(c);
+            return `<button type="button" class="lc-big-card" data-la="playOne" data-c="${c}">
+              <div class="lc-big-top"><strong>${esc(prettyChord(c))}</strong><span>${info.meta.label}</span></div>
+              <div class="lc-big-dia">${renderChordDiagram(c, state.inst, false, true)}</div>
+              <div class="lc-big-notes">${info.labels.join(' – ')}</div>
+            </button>`;
+          }).join('')}</div>`
+        : `<div class="lg-perfect"><strong>Clean sweep!</strong> You matched all ${GAME_TOTAL} chords. Try a harder pool or switch to Ear mode.</div>`;
+
+      let saveNoteHtml = '';
+      if (user && verified) {
+        if (g.saveStatus === 'saving') {
+          saveNoteHtml = `<div class="lg-save-note">Saving your score to the leaderboard…</div>`;
+        } else if (g.saveStatus === 'saved') {
+          saveNoteHtml = `<div class="lg-save-note is-ok">Score saved to the leaderboard!</div>`;
+        } else if (g.saveStatus === 'error') {
+          saveNoteHtml = `<div class="lg-save-note is-err">${esc(g.saveError)} <button type="button" data-la="quizRetrySave">Retry</button></div>`;
+        }
+      } else if (window.aeCloud && !user) {
+        saveNoteHtml = `<div class="lg-save-note">Want to record this score and compete? <button type="button" data-la="quizSignIn">Sign in</button></div>`;
+      }
+
+      return `
+        <div class="lr-head">
+          <div>
+            <h2>Quiz Complete</h2>
+            <p class="lr-sub">${pct >= 90 ? 'Sharp ears and eyes!' : pct >= 60 ? 'Solid progress — replay any tricky chords below.' : 'Good warm-up! Review the shapes below and run another round.'}</p>
+          </div>
+          ${instBarHtml()}
+        </div>
+        <div class="lg-summary">
+          <div class="lg-score-big">${g.score}<span>/${GAME_TOTAL}</span></div>
+          <div class="lg-score-meta">${pct}% accuracy · Round streak ${g.roundBestStreak} · Best streak ${g.best.streak}</div>
+          ${saveNoteHtml}
+          <div class="lr-actions" style="justify-content:center;margin-top:16px">
+            <button type="button" class="lr-primary" data-la="gameStart">Play again</button>
+            <button type="button" data-la="gameSetup">Change mode</button>
+          </div>
+        </div>
+        ${reviewHtml}
+        ${renderLeaderboardHtml()}
+      `;
+    }
+
+    // Active question phase
+    const answered = !!g.picked;
+    const isRight = answered && g.picked === g.target;
+    const showDia = g.promptType === 'visual' || answered;
+    const targetInfo = getChordNotes(g.target);
+    const pctDone = Math.round(((g.round - (answered ? 0 : 1)) / GAME_TOTAL) * 100);
+
+    const promptBody = showDia
+      ? `<div class="lg-dia${state.inst === 'p' ? ' is-piano' : ''}">${renderChordDiagram(g.target, state.inst, false, answered)}</div>`
+      : `<button type="button" class="lg-ear-pad" data-la="gameReplay" aria-label="Play mystery chord again">
+          <svg viewBox="0 0 24 24" width="38" height="38" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+            <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
+            <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
+            <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
+          </svg>
+          <strong>Listen to the chord</strong>
+          <span>Tap to replay</span>
+        </button>`;
+
+    const optsHtml = g.options.map((opt, idx) => {
+      let cls = 'lg-opt';
+      if (answered) {
+        if (opt === g.target) cls += ' is-correct';
+        else if (opt === g.picked) cls += ' is-wrong';
+        else cls += ' is-dim';
+      }
+      const meta = getChordNotes(opt).meta;
+      return `<button type="button" class="${cls}" data-la="gameAnswer" data-c="${opt}"${answered ? ' disabled' : ''}>
+        <span class="lg-opt-key">${idx + 1}</span>
+        <strong>${esc(prettyChord(opt))}</strong>
+        <small>${meta.label}</small>
+      </button>`;
+    }).join('');
+
+    const feedbackHtml = answered
+      ? `<div class="lg-feedback ${isRight ? 'is-ok' : 'is-no'}">
+          <div>
+            <strong>${isRight ? 'Correct!' : `That was ${esc(prettyChord(g.target))}`}</strong>
+            <span>${targetInfo.meta.label} · Notes: ${targetInfo.labels.join(' · ')}</span>
+          </div>
+          <button type="button" class="lr-primary" data-la="gameNext">${g.round >= GAME_TOTAL ? 'See results' : 'Next chord'}</button>
+        </div>`
+      : '';
+
+    return `
+      <div class="lr-head">
+        <div>
+          <h2>Quiz</h2>
+          <p class="lr-sub">${g.promptType === 'visual' ? 'Which chord matches this diagram?' : 'Listen closely — which chord is playing?'}</p>
+        </div>
+        <div class="lr-actions">
+          ${instBarHtml()}
+          <button type="button" data-la="gameSetup">Options</button>
+        </div>
+      </div>
+      ${bestLine}
+      <div class="lg-progress"><div class="lg-progress-bar" style="width:${pctDone}%"></div></div>
+      <div class="lg-stage">
+        <div class="lg-stage-top">
+          <span class="lg-tag">${g.promptType === 'visual' ? 'Visual clue' : 'Ear clue'}</span>
+          <span class="lg-round">Chord ${g.round} of ${GAME_TOTAL}</span>
+        </div>
+        <div class="lg-prompt">${promptBody}</div>
+        <div class="lr-actions" style="justify-content:center;margin-top:6px">
+          <button type="button" data-la="gameReplay">${g.promptType === 'visual' && !answered ? 'Play hint' : 'Replay sound'}</button>
+          <button type="button" data-la="gameArp">Note by note</button>
+        </div>
+      </div>
+      <div class="lg-options">${optsHtml}</div>
+      ${feedbackHtml}
+    `;
+  }
+
   function renderBody() {
+    if (state.section === 'quiz') return renderGameHtml();
     if (state.section === 'basics') return renderBasicsHtml();
     if (state.section === 'progressions') return renderProgressionsHtml();
     if (state.section === 'scales') return renderScalesHtml();
@@ -953,6 +1370,9 @@
       if (ctx.paneEl) ctx.paneEl.innerHTML = `<div class="lr-desk-inner">${renderBody()}</div>`;
     } else if (ctx.listEl) {
       ctx.listEl.innerHTML = `<div class="lr-mob-wrap">${renderNavHtml(true)}${renderBody()}</div>`;
+    }
+    if (state.section === 'quiz' && !state.game.boardLoaded && !state.game.boardLoading && window.aeCloud && typeof window.aeCloud.loadQuizLeaderboard === 'function') {
+      loadLeaderboard(ctx, false);
     }
   }
 
@@ -1047,6 +1467,81 @@
     if (act === 'inst') {
       state.inst = b.dataset.v || 'g';
       if (state.section === 'charts' || state.section === 'basics') playChord(state.selectedChord, state.inst, false);
+      else if (state.section === 'quiz' && state.game.phase === 'playing' && state.game.target) playChord(state.game.target, state.inst, false);
+      rerender(ctx);
+      return true;
+    }
+    if (act === 'quizSignIn') {
+      if (typeof ctx.onSignIn === 'function') ctx.onSignIn();
+      return true;
+    }
+    if (act === 'quizRefreshBoard') {
+      loadLeaderboard(ctx, true);
+      return true;
+    }
+    if (act === 'quizRetrySave') {
+      state.game.saveStatus = '';
+      saveRoundScore(ctx);
+      return true;
+    }
+    if (act === 'gameMode') {
+      state.game.mode = b.dataset.v || 'mixed';
+      rerender(ctx);
+      return true;
+    }
+    if (act === 'gameLevel') {
+      state.game.level = b.dataset.v || 'starter';
+      rerender(ctx);
+      return true;
+    }
+    if (act === 'gameStart') {
+      startGame();
+      rerender(ctx);
+      return true;
+    }
+    if (act === 'gameSetup') {
+      stopPlayback();
+      state.game.phase = 'idle';
+      rerender(ctx);
+      return true;
+    }
+    if (act === 'gameReplay') {
+      if (state.game.target) playChord(state.game.target, state.inst, false);
+      return true;
+    }
+    if (act === 'gameArp') {
+      if (state.game.target) playChord(state.game.target, state.inst, true);
+      return true;
+    }
+    if (act === 'gameAnswer') {
+      const g = state.game;
+      if (g.phase !== 'playing' || g.picked) return true;
+      const choice = b.dataset.c || '';
+      g.picked = choice;
+      if (choice === g.target) {
+        g.score += 1;
+        g.streak += 1;
+        if (g.streak > g.roundBestStreak) g.roundBestStreak = g.streak;
+        if (g.streak > g.best.streak) g.best.streak = g.streak;
+        if (g.score > g.best.score) g.best.score = g.score;
+        saveGameBest(g.best);
+      } else {
+        g.streak = 0;
+        g.missed.push(g.target);
+      }
+      playChord(g.target, state.inst, false);
+      rerender(ctx);
+      return true;
+    }
+    if (act === 'gameNext') {
+      const g = state.game;
+      if (g.phase !== 'playing' || !g.picked) return true;
+      if (g.round >= GAME_TOTAL) {
+        finishQuizRound(ctx);
+      } else {
+        g.round += 1;
+        nextGameQuestion(true);
+      }
       rerender(ctx);
       return true;
     }
@@ -1134,10 +1629,49 @@
     return false;
   }
 
+  function handleKey(e, ctx) {
+    if (state.section !== 'quiz' || state.game.phase !== 'playing') return false;
+    const g = state.game;
+    if (/^[1-4]$/.test(e.key) && !g.picked) {
+      const opt = g.options[Number(e.key) - 1];
+      if (!opt) return false;
+      e.preventDefault();
+      g.picked = opt;
+      if (opt === g.target) {
+        g.score += 1;
+        g.streak += 1;
+        if (g.streak > g.roundBestStreak) g.roundBestStreak = g.streak;
+        if (g.streak > g.best.streak) g.best.streak = g.streak;
+        if (g.score > g.best.score) g.best.score = g.score;
+        saveGameBest(g.best);
+      } else {
+        g.streak = 0;
+        g.missed.push(g.target);
+      }
+      playChord(g.target, state.inst, false);
+      rerender(ctx);
+      return true;
+    }
+    if ((e.key === 'r' || e.key === 'R') && g.target) {
+      e.preventDefault();
+      playChord(g.target, state.inst, false);
+      return true;
+    }
+    if ((e.key === 'Enter' || e.key === ' ') && g.picked) {
+      e.preventDefault();
+      if (g.round >= GAME_TOTAL) finishQuizRound(ctx);
+      else { g.round += 1; nextGameQuestion(true); }
+      rerender(ctx);
+      return true;
+    }
+    return false;
+  }
+
   window.AChordLearn = {
     state,
     render: rerender,
     handleClick: handleAction,
+    handleKey,
     stop: stopPlayback,
     // Expose shape map for verification tests
     _guitarShapes: GUITAR_SHAPES,

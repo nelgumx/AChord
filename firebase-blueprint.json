@@ -249,6 +249,67 @@
         }
       },
       "required": ["songId", "authorId", "authorName", "rating", "text", "createdAt", "updatedAt"]
+    },
+    "QuizScore": {
+      "title": "QuizScore",
+      "description": "Public leaderboard entry for the AChord Learn Quiz (one document per verified user, document ID equals user UID). Contains no email or PII.",
+      "type": "object",
+      "properties": {
+        "uid": {
+          "type": "string",
+          "description": "Firebase Auth UID of the player (matches document ID).",
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "displayName": {
+          "type": "string",
+          "description": "Public display name shown on the leaderboard (no email PII).",
+          "minLength": 1,
+          "maxLength": 80
+        },
+        "bestScore": {
+          "type": "integer",
+          "description": "Highest single-round score out of 10 (0 to 10)."
+        },
+        "bestStreak": {
+          "type": "integer",
+          "description": "Longest consecutive correct answer streak (0 to 1000)."
+        },
+        "totalCorrect": {
+          "type": "integer",
+          "description": "Cumulative correct answers across recorded rounds (0 to 100000)."
+        },
+        "roundsPlayed": {
+          "type": "integer",
+          "description": "Total completed Quiz rounds recorded (1 to 10000)."
+        },
+        "lastMode": {
+          "type": "string",
+          "description": "Most recent quiz challenge mode.",
+          "enum": ["mixed", "visual", "ear"]
+        },
+        "lastLevel": {
+          "type": "string",
+          "description": "Most recent quiz chord pool level.",
+          "enum": ["starter", "majmin", "all"]
+        },
+        "lastInst": {
+          "type": "string",
+          "description": "Most recent instrument used in the quiz.",
+          "enum": ["g", "u", "p"]
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the leaderboard entry was first created."
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time",
+          "description": "Server timestamp when the score was last recorded."
+        }
+      },
+      "required": ["uid", "displayName", "bestScore", "bestStreak", "totalCorrect", "roundsPlayed", "lastMode", "lastLevel", "lastInst", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -279,6 +340,10 @@
     "/songRequests/{requestId}": {
       "schema": { "$ref": "SongRequest" },
       "description": "Song requests submitted by verified users; readable by owner and admin, status updates by admin only."
+    },
+    "/quizScores/{userId}": {
+      "schema": { "$ref": "QuizScore" },
+      "description": "Public Learn Quiz leaderboard with one document per verified user; no email PII, monotonic bounded score updates by owner only."
     }
   }
 }

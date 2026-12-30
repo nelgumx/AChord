@@ -121,6 +121,22 @@ service cloud.firestore {
         && data.updatedAt is timestamp;
     }
 
+    function isValidQuizScore(data, userId) {
+      return data.keys().hasAll(['uid', 'displayName', 'bestScore', 'bestStreak', 'totalCorrect', 'roundsPlayed', 'lastMode', 'lastLevel', 'lastInst', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'displayName', 'bestScore', 'bestStreak', 'totalCorrect', 'roundsPlayed', 'lastMode', 'lastLevel', 'lastInst', 'createdAt', 'updatedAt'])
+        && data.uid is string && data.uid == userId && isValidId(data.uid)
+        && data.displayName is string && data.displayName.size() >= 1 && data.displayName.size() <= 80
+        && data.bestScore is int && data.bestScore >= 0 && data.bestScore <= 10
+        && data.bestStreak is int && data.bestStreak >= 0 && data.bestStreak <= 1000
+        && data.totalCorrect is int && data.totalCorrect >= 0 && data.totalCorrect <= 100000
+        && data.roundsPlayed is int && data.roundsPlayed >= 1 && data.roundsPlayed <= 10000
+        && data.lastMode is string && data.lastMode in ['mixed', 'visual', 'ear']
+        && data.lastLevel is string && data.lastLevel in ['starter', 'majmin', 'all']
+        && data.lastInst is string && data.lastInst in ['g', 'u', 'p']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
     // ---------------------------------------------------------
     // /songs/{songId} — Public read-only catalog; admin writes only
     // ---------------------------------------------------------
@@ -290,6 +306,43 @@ service cloud.firestore {
         && isAdmin();
 
       allow delete: if isVerifiedUser() && isValidId(requestId) && (existing().requestedBy == request.auth.uid || isAdmin());
+    }
+
+    // ---------------------------------------------------------
+    // /quizScores/{userId} — Public Learn Quiz leaderboard (1 doc per verified user, no email PII)
+    // ---------------------------------------------------------
+    match /quizScores/{userId} {
+      allow get: if isValidId(userId);
+      allow list: if true;
+
+      allow create: if isVerifiedUser()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && isValidQuizScore(incoming(), userId)
+        && incoming().uid == request.auth.uid
+        && incoming().roundsPlayed == 1
+        && incoming().totalCorrect <= 10
+        && incoming().bestStreak <= 10
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+
+      allow update: if isValidQuizScore(incoming(), userId)
+        && isVerifiedUser()
+        && isValidId(userId)
+        && userId == request.auth.uid
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().roundsPlayed == existing().roundsPlayed + 1
+        && incoming().totalCorrect >= existing().totalCorrect
+        && incoming().totalCorrect <= existing().totalCorrect + 10
+        && incoming().bestScore >= existing().bestScore
+        && incoming().bestStreak >= existing().bestStreak
+        && incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'bestScore', 'bestStreak', 'totalCorrect', 'roundsPlayed', 'lastMode', 'lastLevel', 'lastInst', 'updatedAt']);
+
+      allow delete: if isVerifiedUser()
+        && isValidId(userId)
+        && (userId == request.auth.uid || isAdmin());
     }
   }
 }
