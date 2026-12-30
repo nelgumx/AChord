@@ -99,11 +99,15 @@ h3{margin:18px 0 0}
 #pin .tool-row{flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;padding:2px 0;gap:6px}
 #pin .tool-row::-webkit-scrollbar{display:none}
 #pin .tool-row button{flex:none;white-space:nowrap}
-#pin #shapes{display:flex;flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;scrollbar-width:none;gap:10px;padding:4px 0 6px;border:0;font-size:.75rem}
+#shapesHead{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:4px 0 0}
+#shapesHead span{font-size:.72rem;font-weight:600;color:var(--soft)}
+.sc-zoom-ctrl button{min-width:28px;height:24px;padding:0 6px;font-size:.85rem}
+.sc-zoom-ctrl .lc-zoom-val{min-width:42px;font-size:.72rem}
+#pin #shapes{display:flex;flex-wrap:nowrap;overflow-x:auto;-webkit-overflow-scrolling:touch;touch-action:pan-x pan-y;scrollbar-width:none;gap:calc(10px * var(--sc-zoom,1));padding:4px 0 6px;border:0;font-size:clamp(9.5px,calc(.75rem * var(--sc-zoom,1)),1.4rem)}
 #pin #shapes::-webkit-scrollbar{display:none}
 #pin #shapes figure{flex:none}
-#pin #shapes svg{width:62px;height:auto}
-#pin #shapes svg.piano-svg{width:96px;height:auto;margin-top:2px}
+#pin #shapes svg{width:calc(62px * var(--sc-zoom,1));height:auto}
+#pin #shapes svg.piano-svg{width:calc(96px * var(--sc-zoom,1));height:auto;margin-top:2px}
 footer{display:flex;align-items:center;gap:6px;padding:6px 10px calc(6px + env(safe-area-inset-bottom,0px))}
 footer .row{display:contents}
 footer button,footer select,footer #bpm{flex:none;font-size:.85rem;padding:6px 10px;height:34px}
@@ -407,10 +411,11 @@ dialog#metrodlg{width:min(340px,92vw);padding:22px}
  #pin #edit{margin-left:auto}
  #pin #edit[hidden]+#share{margin-left:auto}
  #delSong{margin-left:0}
- #pin #shapes{margin-top:10px;padding:10px 0 2px;border-top:1px solid var(--line);gap:8px 10px;flex-wrap:nowrap;overflow-x:auto}
- #pin #shapes figure{background:var(--bar);border:1px solid var(--line);border-radius:12px;padding:6px 8px;font-size:.78rem}
- #pin #shapes svg{width:72px;height:auto;margin:2px auto 0}
- #pin #shapes svg.piano-svg{width:104px;height:auto;margin:3px auto 0}
+ #shapesHead{margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}
+ #pin #shapes{margin-top:6px;padding:4px 0 2px;border-top:0;gap:calc(8px * var(--sc-zoom,1)) calc(10px * var(--sc-zoom,1));flex-wrap:nowrap;overflow-x:auto}
+ #pin #shapes figure{background:var(--bar);border:1px solid var(--line);border-radius:calc(12px * var(--sc-zoom,1));padding:calc(6px * var(--sc-zoom,1)) calc(8px * var(--sc-zoom,1));font-size:clamp(9.5px,calc(.78rem * var(--sc-zoom,1)),1.4rem)}
+ #pin #shapes svg{width:calc(72px * var(--sc-zoom,1));height:auto;margin:2px auto 0}
+ #pin #shapes svg.piano-svg{width:calc(104px * var(--sc-zoom,1));height:auto;margin:3px auto 0}
  #stage{display:block;max-width:1180px;margin:0 auto;padding:24px 32px 32px}
  #sheetPane{display:block;min-width:0}
  #view{background:var(--bar);border:1px solid var(--line);border-radius:20px;padding:28px 34px;margin:0;line-height:1.45;overflow-x:auto}
@@ -443,17 +448,19 @@ dialog#metrodlg{width:min(340px,92vw);padding:22px}
  :root:not([data-theme="light"]) #libpin #tabs button[aria-pressed="true"]{background:var(--ink);color:var(--bg);box-shadow:none}
 }
 @media(min-width:1200px){
+ #shapesHead{display:none}
  #pin #shapes{display:none}
- #stage{display:grid;grid-template-columns:minmax(0,1fr) 268px;gap:28px;align-items:start;max-width:1240px}
+ #stage{display:grid;grid-template-columns:minmax(0,1fr) clamp(210px,calc(268px * var(--sc-zoom,1)),480px);gap:28px;align-items:start;max-width:1240px}
  #rail{display:block;position:sticky;top:148px;max-height:calc(100dvh - 230px);overflow-y:auto;scrollbar-width:thin;padding-bottom:12px}
- #railHead{display:flex;align-items:baseline;justify-content:space-between;margin:0 0 12px;padding:0 2px}
+ #railHead{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;margin:0 0 12px;padding:0 2px}
+ #railHead .rh-title{display:flex;align-items:baseline;gap:6px;min-width:0}
  #railHead span{font-size:.9rem;font-weight:700;color:var(--ink)}
  #railHead small{font-size:.78rem;color:var(--soft)}
- #rail #shapes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;border:0;padding:0;overflow:visible}
- #rail #shapes figure{background:var(--bar);border:1px solid var(--line);border-radius:16px;padding:12px 8px;font-size:.88rem;transition:border-color .15s ease,transform .15s ease}
+ #rail #shapes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:calc(10px * var(--sc-zoom,1));border:0;padding:0;overflow:visible;touch-action:pan-x pan-y}
+ #rail #shapes figure{background:var(--bar);border:1px solid var(--line);border-radius:calc(16px * var(--sc-zoom,1));padding:calc(12px * var(--sc-zoom,1)) calc(8px * var(--sc-zoom,1));font-size:clamp(10px,calc(.88rem * var(--sc-zoom,1)),1.4rem);transition:border-color .15s ease,transform .15s ease}
  #rail #shapes figure:hover{border-color:var(--chord);transform:translateY(-1px)}
- #rail #shapes svg{width:98px;height:auto;margin:6px auto 0}
- #rail #shapes svg.piano-svg{width:100%;max-width:116px;height:auto;margin:6px auto 0}
+ #rail #shapes svg{width:min(100%,calc(98px * var(--sc-zoom,1)));height:auto;margin:6px auto 0}
+ #rail #shapes svg.piano-svg{width:100%;max-width:calc(116px * var(--sc-zoom,1));height:auto;margin:6px auto 0}
 }
 #popt #pprint{background:var(--chord);border-color:var(--chord);color:#17130F;font-weight:700}
 :root[data-accent] #popt #pprint{color:#fff}
