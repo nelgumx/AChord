@@ -4,7 +4,7 @@
 <title>AChord</title>
 <meta name="claude:search" content="A chord sheet editor for guitar players. Type or paste songs with chords above the words, then transpose, simplify, auto-scroll, tap a chord to see and hear guitar or ukulele shapes, and use a metronome and tuning tones. A guitar tabs and chords songbook.">
 <link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;700&family=Poppins:wght@400;600;700&family=Courier+Prime:wght@400;700&display=swap" rel="stylesheet">
-<link rel="stylesheet" href="styles.css?v=1"><script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script><script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
+<link rel="stylesheet" href="styles.css?v=3"><script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script><script src="https://cdn.jsdelivr.net/npm/pptxgenjs@3.12.0/dist/pptxgen.bundle.js"></script>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon.png?v=2">
 <meta name="theme-color" content="#17130F">
@@ -49,7 +49,7 @@
 <pre id="view"></pre>
 <textarea id="src" hidden aria-label="Song text. Put chords on their own line above the words." spellcheck="false"></textarea>
 <section id="songBottom" aria-label="Song disclaimer, ratings, and comments">
- <p class="song-disclaimer"><strong>Disclaimer:</strong> Chords arranged by ear and research, admin-approved, and may differ from the original. All rights belong to the song&rsquo;s owners. Corrections or removal: <a href="mailto:hertznel@gmail.com">hertznel@gmail.com</a></p>
+ <p class="song-disclaimer"><strong>Disclaimer:</strong> All lyrics are the property of their respective owners. Chords were gathered from online sources or worked out by ear. They are not official arrangements and may contain mistakes or differ from the original recordings. For takedown requests, kindly <a href="mailto:hertznel@gmail.com">email us</a>.</p>
  <div class="cmt-sec">
   <div class="cmt-head">
    <h3>Ratings &amp; Comments</h3>
@@ -204,6 +204,36 @@
 <p>If you are the rightful owner of a song in AChord and want it removed, kindly email us at <a href="mailto:hertznel@gmail.com">hertznel@gmail.com</a>.</p>
 </div>
 <div class="legal-foot"><button type="button" id="noticeClose">Close</button></div>
+</dialog>
+<dialog id="aboutdlg" aria-labelledby="aboutH">
+<div class="legal-head">
+<div>
+<h2 id="aboutH">About</h2>
+</div>
+<button type="button" class="legal-x" id="aboutX" aria-label="Close">×</button>
+</div>
+<div class="legal-body">
+<h3>Welcome to AChord</h3>
+<p class="legal-verse">"Sing unto him a new song; play skilfully with a loud noise." (Psalm 33:3, KJV)</p>
+<p>AChord was born out of a desire to help fellow praise and worship teams who struggle in their preparation. Many of us serve with limited time. We practise after work or school, search many places for chords, and sometimes come to Sunday feeling less ready than we hoped.</p>
+<p>Yet we believe that since we are singing to the One who created music Himself, He is worthy to be praised with all our might and all our skill. Preparation is part of our worship. The hours spent learning a song, fixing a chord change and listening to one another are also an offering to Him.</p>
+<p>From that desire came the idea of a platform that keeps the things we need in one place. With AChord, you can change a song to a key that suits your singers, arrange your setlist, follow along with auto-scroll, keep time with the metronome and project lyrics in slideshow mode.</p>
+<p>We also have young musicians in our hearts. Chord charts, simple lessons and quizzes are there to help beginners grow step by step, so they can one day serve with confidence and pass on what they have learned.</p>
+<p>Skill matters, but it is not everything. Our hope is that as your hands improve, your heart will also draw nearer to the Lord, and that your team will grow together in unity and humility.</p>
+<p>AChord is free and not made for profit. Our prayer is that it serves your ministry, encourages your team and brings all the glory to God.</p>
+<p>Soli Deo Gloria.</p>
+
+<h3>Disclaimer</h3>
+<p>AChord does not own the songs or lyrics found here. All rights remain with their respective songwriters, publishers and owners, except for works in the public domain.</p>
+<p>Our lyrics and chords come from various online sources, and some arrangements were worked out by listening and playing by ear. They are not official versions, and they may differ from the original recordings or contain errors.</p>
+<p>We do not intend to infringe anyone's rights or claim another's work as our own. The content is shared only for personal practice, worship preparation and learning. We encourage you to support the original artists through their official releases and licensed materials.</p>
+
+<h3>Rights holders</h3>
+<p>If you own any material on this platform and would like it corrected, credited or removed, please email <a href="mailto:hertznel@gmail.com">hertznel@gmail.com</a>. We will respond promptly and respectfully.</p>
+
+<p><a href="#" id="aboutTerms">Terms &amp; Privacy Policy</a></p>
+</div>
+<div class="legal-foot"><button type="button" id="aboutClose">Close</button></div>
 </dialog>
 <dialog id="popt" aria-labelledby="poh">
 <h2 id="poh">Print &amp; PDF</h2>
@@ -455,7 +485,7 @@ Continue with Google
 </dialog>
 <div id="toast" hidden role="status" aria-live="polite"></div>
 <script src="hymns-catalog.js?v=4"></script>
-<script src="learn.js?v=3"></script>
+<script src="learn.js?v=4"></script>
 <script>
 const $=id=>document.getElementById(id);
 const N=['C','C#','D','D#','E','F','F#','G','G#','A','A#','B'],F={Db:'C#',Eb:'D#',Gb:'F#',Ab:'G#',Bb:'A#'};
@@ -2572,6 +2602,10 @@ $('setclose').onclick=()=>$('set').close();
 $('noticeClose').onclick=()=>$('noticedlg').close();
 $('noticeX').onclick=()=>$('noticedlg').close();
 $('noticedlg').onclick=e=>{if(e.target===$('noticedlg'))$('noticedlg').close()};
+$('aboutClose').onclick=()=>$('aboutdlg').close();
+$('aboutX').onclick=()=>$('aboutdlg').close();
+$('aboutdlg').onclick=e=>{if(e.target===$('aboutdlg'))$('aboutdlg').close()};
+$('aboutTerms').onclick=e=>{e.preventDefault();$('aboutdlg').close();$('noticedlg').showModal()};
 $('authTerms').onclick=()=>{$('noticedlg').showModal()};
 const root=document.documentElement;
 const dark=()=>root.dataset.theme?root.dataset.theme==='dark':matchMedia('(prefers-color-scheme: dark)').matches;
@@ -2622,7 +2656,7 @@ logoMenu.innerHTML=`
  <button type="button" role="menuitem" id="menuAccount"><span class="mi-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="8" r="4"/><path d="M4 20c0-4 3.6-7 8-7s8 3 8 7"/></svg></span><span class="mi-txt"><span>Account</span><small class="mi-sub" id="menuAcctSub">Sign in</small></span></button>
  <button type="button" role="menuitem" id="menuSettings"><span class="mi-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M${teeth.join('L')}Z"/><circle cx="12" cy="12" r="3.6"/></svg></span><span class="mi-txt"><span>Settings</span></span></button>
  <button type="button" role="menuitem" id="menuAppear"><span class="mi-ic" id="menuAppearIc"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.9 4.9l1.4 1.4M17.7 17.7l1.4 1.4M2 12h2M20 12h2M4.9 19.1l1.4-1.4M17.7 6.3l1.4-1.4"/></svg></span><span class="mi-txt"><span>Appearance</span></span><span class="mi-val" id="menuAppearVal">Light</span></button>
- <button type="button" role="menuitem" id="menuCopyright"><span class="mi-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M14.8 9.2a4 4 0 1 0 0 5.6"/></svg></span><span class="mi-txt"><span>Terms &amp; Disclaimer</span></span></button>
+ <button type="button" role="menuitem" id="menuCopyright"><span class="mi-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M14.8 9.2a4 4 0 1 0 0 5.6"/></svg></span><span class="mi-txt"><span>About</span></span></button>
  <button type="button" role="menuitem" class="mi-add" id="menuRequestSong"><span class="mi-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v12H4z"/><path d="M4 7l8 6 8-6"/></svg></span><span class="mi-txt"><span>Request song</span></span></button>
  <button type="button" role="menuitem" class="mi-add" id="menuAddSong" hidden><span class="mi-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg></span><span class="mi-txt"><span>Add song</span></span></button>
  <button type="button" role="menuitem" class="mi-scan" id="menuScanSong" hidden><span class="mi-ic"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h3l2-3h6l2 3h3a2 2 0 0 1 2 2v9a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2z"/><circle cx="12" cy="13" r="3.5"/></svg></span><span class="mi-txt"><span>Scan from photo</span></span></button>
@@ -2667,7 +2701,7 @@ document.addEventListener('keydown',e=>{if(e.key==='Escape'&&!logoMenu.hidden){s
 $('menuAccount').onclick=()=>{setLogoMenu(false);cloudState.user?openAccount():openAuth()};
 $('menuSettings').onclick=()=>{setLogoMenu(false);$('mode').value=get('theme');$('accent').value=get('accent');$('fs').value=px;$('instr').value=inst;updateImportUI();$('set').showModal()};
 $('menuAppear').onclick=()=>{const v=isDark()?'light':'dark';put('theme',v);apply('theme',v);icon();syncLogoMenu()};
-$('menuCopyright').onclick=()=>{setLogoMenu(false);$('noticedlg').showModal()};
+$('menuCopyright').onclick=()=>{setLogoMenu(false);$('aboutdlg').showModal()};
 $('menuRequestSong').onclick=()=>{setLogoMenu(false);openRequestDialog()};
 $('menuAddSong').onclick=()=>{setLogoMenu(false);if(!isAdmin()){openAuth('Only admins can add songs.');return}$('new').onclick()};
 $('menuScanSong').onclick=()=>{setLogoMenu(false);openScanDialog()};

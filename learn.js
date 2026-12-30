@@ -263,12 +263,36 @@
   ];
 
   const GAME_KEY = 'aechord-learn-game-best';
+  const ZOOM_KEY = 'aechord-learn-chart-zoom';
+  const ZOOM_MIN = 0.4;
+  const ZOOM_MAX = 2.0;
+  const ZOOM_STEPS = [0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 1, 1.15, 1.3, 1.5, 1.75, 2];
   const GAME_TOTAL = 10;
   const GAME_POOLS = {
     starter: ['C', 'D', 'E', 'F', 'G', 'A', 'Am', 'Dm', 'Em', 'G7', 'C7', 'D7', 'A7', 'E7'],
     majmin: ROOTS.flatMap(r => [r, r + 'm']),
     all: ROOTS.flatMap(r => QUAL_DEFS.map(q => r + q.key))
   };
+
+  function clampZoom(z) {
+    const n = Number(z);
+    if (!Number.isFinite(n)) return 1;
+    return Math.min(ZOOM_MAX, Math.max(ZOOM_MIN, Math.round(n * 100) / 100));
+  }
+
+  function loadChartZoom() {
+    try {
+      const raw = localStorage.getItem(ZOOM_KEY);
+      if (raw == null || raw === '') return 1;
+      return clampZoom(raw);
+    } catch (_) {
+      return 1;
+    }
+  }
+
+  function saveChartZoom(z) {
+    try { localStorage.setItem(ZOOM_KEY, String(clampZoom(z))); } catch (_) {}
+  }
 
   function loadGameBest() {
     try {
@@ -287,6 +311,7 @@
     section: 'charts',
     inst: 'g', // g | u | p
     chartRoot: 'ALL', // ALL or root name
+    chartZoom: loadChartZoom(),
     selectedChord: 'A',
     basicRoot: 'C',
     progKey: 'G',
@@ -705,7 +730,16 @@
         }).join('');
         return `<tr><th class="lc-root-cell" scope="row"><span>${r}</span>${alt}</th>${cells}</tr>`;
       }).join('');
-      gridHtml = `<div class="lc-scroll"><table class="lc-matrix${isPiano ? ' is-piano' : ''}">${head}<tbody>${rows}</tbody></table></div>`;
+      const pct = Math.round(state.chartZoom * 100);
+      gridHtml = `<div class="lc-toolbar">
+        <span class="lc-zoom-hint">Pinch or use buttons to zoom</span>
+        <div class="lc-zoom-ctrl" role="group" aria-label="Chord chart zoom">
+          <button type="button" data-la="chartZoomOut" aria-label="Zoom out"${state.chartZoom <= ZOOM_MIN + 0.001 ? ' disabled' : ''}>&minus;</button>
+          <button type="button" class="lc-zoom-val" data-la="chartZoomReset" title="Reset zoom to 100%" aria-label="Reset zoom, currently ${pct}%">${pct}%</button>
+          <button type="button" data-la="chartZoomIn" aria-label="Zoom in"${state.chartZoom >= ZOOM_MAX - 0.001 ? ' disabled' : ''}>+</button>
+        </div>
+      </div>
+      <div class="lc-scroll" style="--lc-zoom:${state.chartZoom}"><table class="lc-matrix${isPiano ? ' is-piano' : ''}">${head}<tbody>${rows}</tbody></table></div>`;
     } else {
       const r = state.chartRoot;
       gridHtml = `<div class="lc-cards">${QUAL_DEFS.map(q => {
@@ -1364,12 +1398,154 @@
     ).join('')}</div>`;
   }
 
+  const boundGestureContainers = new WeakSet();
+  let lastPinchEnd = 0;
+
+  function getScrollParent(el) {
+    let cur = el && el.parentElement;
+    while (cur && cur !== document.body && cur !== document.documentElement) {
+      const ov = getComputedStyle(cur).overflowY;
+      if ((ov === 'auto' || ov === 'scroll') && cur.scrollHeight > cur.clientHeight + 1) return cur;
+      cur = cur.parentElement;
+    }
+    return window;
+  }
+
+  function updateZoomUi(scroller, z) {
+    const pct = Math.round(z * 100);
+    const root = scroller.parentElement || document;
+    const valBtn = root.querySelector('[data-la="chartZoomReset"]');
+    const outBtn = root.querySelector('[data-la="chartZoomOut"]');
+    const inBtn = root.querySelector('[data-la="chartZoomIn"]');
+    if (valBtn) {
+      valBtn.textContent = pct + '%';
+      valBtn.setAttribute('aria-label', 'Reset zoom, currently ' + pct + '%');
+    }
+    if (outBtn) outBtn.disabled = z <= ZOOM_MIN + 0.001;
+    if (inBtn) inBtn.disabled = z >= ZOOM_MAX - 0.001;
+  }
+
+  function applyChartZoom(scroller, rawNext, anchorX, anchorY) {
+    const next = clampZoom(rawNext);
+    const prev = state.chartZoom;
+    if (!scroller) {
+      state.chartZoom = next;
+      saveChartZoom(next);
+      return;
+    }
+    if (Math.abs(next - prev) < 0.001) {
+      updateZoomUi(scroller, next);
+      return;
+    }
+    const oldRect = scroller.getBoundingClientRect();
+    const oldSW = scroller.scrollWidth || 1;
+    const useX = Number.isFinite(anchorX) ? anchorX : (oldRect.left + oldRect.width / 2);
+    const useY = Number.isFinite(anchorY) ? anchorY : (oldRect.top + Math.min(oldRect.height, window.innerHeight) / 2);
+    const fracX = (useX - oldRect.left + scroller.scrollLeft) / oldSW;
+    const fracY = oldRect.height > 0 ? (useY - oldRect.top) / oldRect.height : 0;
+
+    state.chartZoom = next;
+    scroller.style.setProperty('--lc-zoom', String(next));
+
+    const newRect = scroller.getBoundingClientRect();
+    const newSW = scroller.scrollWidth || 1;
+    if (Number.isFinite(fracX)) {
+      scroller.scrollLeft = Math.max(0, fracX * newSW - (useX - newRect.left));
+    }
+    if (Number.isFinite(anchorY) && newRect.height > 0) {
+      const targetTop = newRect.top + fracY * newRect.height;
+      const dy = targetTop - useY;
+      if (Math.abs(dy) > 0.5) {
+        const sp = getScrollParent(scroller);
+        if (sp === window) window.scrollBy(0, dy);
+        else sp.scrollTop += dy;
+      }
+    }
+    updateZoomUi(scroller, next);
+  }
+
+  function stepZoom(dir, ctx) {
+    const cur = state.chartZoom;
+    let next = cur;
+    if (dir > 0) {
+      next = ZOOM_STEPS.find(v => v > cur + 0.005) ?? ZOOM_MAX;
+    } else if (dir < 0) {
+      for (let i = ZOOM_STEPS.length - 1; i >= 0; i--) {
+        if (ZOOM_STEPS[i] < cur - 0.005) { next = ZOOM_STEPS[i]; break; }
+      }
+    } else {
+      next = 1;
+    }
+    const container = ctx.isDesk ? ctx.paneEl : ctx.listEl;
+    const scroller = container ? container.querySelector('.lc-scroll') : null;
+    applyChartZoom(scroller, next, undefined, undefined);
+    saveChartZoom(state.chartZoom);
+  }
+
+  function bindChartGestures(ctx) {
+    const container = ctx.isDesk ? ctx.paneEl : ctx.listEl;
+    if (!container || boundGestureContainers.has(container)) return;
+    boundGestureContainers.add(container);
+
+    let pinch = null;
+    const dist = (t) => Math.hypot(t[1].clientX - t[0].clientX, t[1].clientY - t[0].clientY);
+
+    container.addEventListener('touchstart', (e) => {
+      if (e.touches.length !== 2) return;
+      const scroller = e.target.closest('.lc-scroll');
+      if (!scroller) return;
+      const d = dist(e.touches);
+      if (d < 8) return;
+      pinch = { scroller, startDist: d, startZoom: state.chartZoom };
+    }, { passive: true });
+
+    container.addEventListener('touchmove', (e) => {
+      if (!pinch || e.touches.length !== 2) return;
+      e.preventDefault();
+      const d = dist(e.touches);
+      const mx = (e.touches[0].clientX + e.touches[1].clientX) / 2;
+      const my = (e.touches[0].clientY + e.touches[1].clientY) / 2;
+      applyChartZoom(pinch.scroller, pinch.startZoom * (d / pinch.startDist), mx, my);
+    }, { passive: false });
+
+    const endPinch = (e) => {
+      if (!pinch) return;
+      if (e.touches && e.touches.length >= 2) return;
+      pinch = null;
+      lastPinchEnd = Date.now();
+      saveChartZoom(state.chartZoom);
+    };
+    container.addEventListener('touchend', endPinch, { passive: true });
+    container.addEventListener('touchcancel', endPinch, { passive: true });
+
+    let wheelSaveTimer = 0;
+    container.addEventListener('wheel', (e) => {
+      if (!e.ctrlKey && !e.metaKey) return;
+      const scroller = e.target.closest('.lc-scroll');
+      if (!scroller) return;
+      e.preventDefault();
+      const factor = Math.exp(-e.deltaY * 0.0025);
+      applyChartZoom(scroller, state.chartZoom * factor, e.clientX, e.clientY);
+      clearTimeout(wheelSaveTimer);
+      wheelSaveTimer = setTimeout(() => saveChartZoom(state.chartZoom), 180);
+    }, { passive: false });
+  }
+
   function rerender(ctx) {
+    const target = ctx.isDesk ? ctx.paneEl : ctx.listEl;
+    const prevScroller = (state.section === 'charts' && state.chartRoot === 'ALL' && target) ? target.querySelector('.lc-scroll') : null;
+    const savedScrollLeft = prevScroller ? prevScroller.scrollLeft : 0;
+
     if (ctx.isDesk) {
       if (ctx.listEl) ctx.listEl.innerHTML = renderNavHtml(false);
       if (ctx.paneEl) ctx.paneEl.innerHTML = `<div class="lr-desk-inner">${renderBody()}</div>`;
     } else if (ctx.listEl) {
       ctx.listEl.innerHTML = `<div class="lr-mob-wrap">${renderNavHtml(true)}${renderBody()}</div>`;
+    }
+    bindChartGestures(ctx);
+    if (savedScrollLeft > 0 && target) {
+      const nextScroller = target.querySelector('.lc-scroll');
+      if (nextScroller) nextScroller.scrollLeft = savedScrollLeft;
     }
     if (state.section === 'quiz' && !state.game.boardLoaded && !state.game.boardLoading && window.aeCloud && typeof window.aeCloud.loadQuizLeaderboard === 'function') {
       loadLeaderboard(ctx, false);
@@ -1554,7 +1730,20 @@
       rerender(ctx);
       return true;
     }
+    if (act === 'chartZoomIn') {
+      stepZoom(1, ctx);
+      return true;
+    }
+    if (act === 'chartZoomOut') {
+      stepZoom(-1, ctx);
+      return true;
+    }
+    if (act === 'chartZoomReset') {
+      stepZoom(0, ctx);
+      return true;
+    }
     if (act === 'pickChord') {
+      if (Date.now() - lastPinchEnd < 160) return true;
       state.selectedChord = b.dataset.c || 'A';
       playChord(state.selectedChord, state.inst, false);
       rerender(ctx);
