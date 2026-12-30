@@ -12,11 +12,16 @@ import {
   signOut
 } from 'https://www.gstatic.com/firebasejs/11.4.0/firebase-auth.js';
 import {
+  initializeFirestore,
+  persistentLocalCache,
+  persistentMultipleTabManager,
   getFirestore,
   collection,
   doc,
   getDoc,
+  getDocFromCache,
   getDocs,
+  getDocsFromCache,
   getDocFromServer,
   setDoc,
   updateDoc,
@@ -157,7 +162,90 @@ function friendlyAuthError(err) {
   return err?.message || 'Authentication failed. Please try again.';
 }
 
+const READ_TIMEOUT_MS = 10000;
+
+function isOffline() {
+  return typeof navigator !== 'undefined' && navigator.onLine === false;
+}
+
+function isOfflineError(error) {
+  const code = String(error?.code || '').toLowerCase();
+  const msg = String(error?.message || error || '').toLowerCase();
+  return (
+    code === 'unavailable' ||
+    code === 'failed-precondition' ||
+    code === 'deadline-exceeded' ||
+    code === 'offline-timeout' ||
+    msg.includes('client is offline') ||
+    msg.includes('offline') ||
+    msg.includes('unavailable') ||
+    msg.includes('failed to fetch') ||
+    msg.includes('network') ||
+    msg.includes('timed out')
+  );
+}
+
+function withTimeout(promise, ms) {
+  let timer = null;
+  const timeout = new Promise((_, reject) => {
+    timer = setTimeout(() => {
+      const err = new Error('Firestore request timed out');
+      err.code = 'offline-timeout';
+      reject(err);
+    }, ms);
+  });
+  return Promise.race([promise, timeout]).finally(() => {
+    if (timer !== null) clearTimeout(timer);
+  });
+}
+
+async function getDocSmart(ref) {
+  if (isOffline()) {
+    return await getDocFromCache(ref);
+  }
+  try {
+    return await withTimeout(getDoc(ref), READ_TIMEOUT_MS);
+  } catch (error) {
+    if (isOfflineError(error)) {
+      return await getDocFromCache(ref);
+    }
+    throw error;
+  }
+}
+
+async function getDocsSmart(q) {
+  if (isOffline()) {
+    return await getDocsFromCache(q);
+  }
+  try {
+    return await withTimeout(getDocs(q), READ_TIMEOUT_MS);
+  } catch (error) {
+    if (isOfflineError(error)) {
+      return await getDocsFromCache(q);
+    }
+    throw error;
+  }
+}
+
+function createDb(firebaseApp, databaseId) {
+  try {
+    return initializeFirestore(
+      firebaseApp,
+      {
+        localCache: persistentLocalCache({
+          tabManager: persistentMultipleTabManager()
+        })
+      },
+      databaseId
+    );
+  } catch (error) {
+    console.warn('Persistent Firestore cache unavailable, falling back to default:', error?.message || error);
+    return getFirestore(firebaseApp, databaseId);
+  }
+}
+
 async function testConnection() {
+  if (isOffline()) return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
@@ -167,26 +255,46 @@ async function testConnection() {
   }
 }
 
+async function fetchAllBatches(path, orderField, batchSize, useCache) {
+  const docs = [];
+  let lastDoc = null;
+  while (true) {
+    const q = lastDoc
+      ? query(collection(db, path), orderBy(orderField, 'desc'), startAfter(lastDoc), limit(batchSize))
+      : query(collection(db, path), orderBy(orderField, 'desc'), limit(batchSize));
+    const snap = useCache
+      ? await getDocsFromCache(q)
+      : await withTimeout(getDocs(q), READ_TIMEOUT_MS);
+    docs.push(...snap.docs);
+    if (snap.docs.length < batchSize) break;
+    lastDoc = snap.docs[snap.docs.length - 1];
+  }
+  return docs;
+}
+
 async function loadCloudSongs() {
   const path = 'songs';
   const BATCH_SIZE = 200;
   try {
-    const allSongs = [];
-    let lastDoc = null;
-    while (true) {
-      const q = lastDoc
-        ? query(collection(db, path), orderBy('updatedAt', 'desc'), startAfter(lastDoc), limit(BATCH_SIZE))
-        : query(collection(db, path), orderBy('updatedAt', 'desc'), limit(BATCH_SIZE));
-      const snap = await getDocs(q);
-      for (const d of snap.docs) {
-        allSongs.push({ id: d.id, ...d.data(), isStarter: false });
+    let docs;
+    if (isOffline()) {
+      docs = await fetchAllBatches(path, 'updatedAt', BATCH_SIZE, true);
+    } else {
+      try {
+        docs = await fetchAllBatches(path, 'updatedAt', BATCH_SIZE, false);
+      } catch (err) {
+        if (!isOfflineError(err)) throw err;
+        docs = await fetchAllBatches(path, 'updatedAt', BATCH_SIZE, true);
       }
-      if (snap.docs.length < BATCH_SIZE) break;
-      lastDoc = snap.docs[snap.docs.length - 1];
     }
+    const allSongs = docs.map((d) => ({ id: d.id, ...d.data(), isStarter: false }));
     state.cloudSongs = allSongs;
     state.usingStarterPreview = allSongs.length === 0;
   } catch (error) {
+    if (isOfflineError(error)) {
+      console.warn('Could not load songs offline from cache:', error?.message || error);
+      return;
+    }
     handleFirestoreError(error, OperationType.LIST, path);
   }
 }
@@ -195,19 +303,21 @@ async function loadSongStats() {
   const path = 'songStats';
   const BATCH_SIZE = 200;
   try {
-    const next = {};
-    let lastDoc = null;
-    while (true) {
-      const q = lastDoc
-        ? query(collection(db, path), orderBy('favCount', 'desc'), startAfter(lastDoc), limit(BATCH_SIZE))
-        : query(collection(db, path), orderBy('favCount', 'desc'), limit(BATCH_SIZE));
-      const snap = await getDocs(q);
-      for (const d of snap.docs) {
-        const n = Math.max(0, Math.floor(Number(d.data()?.favCount) || 0));
-        if (n > 0) next[d.id] = n;
+    let docs;
+    if (isOffline()) {
+      docs = await fetchAllBatches(path, 'favCount', BATCH_SIZE, true);
+    } else {
+      try {
+        docs = await fetchAllBatches(path, 'favCount', BATCH_SIZE, false);
+      } catch (err) {
+        if (!isOfflineError(err)) throw err;
+        docs = await fetchAllBatches(path, 'favCount', BATCH_SIZE, true);
       }
-      if (snap.docs.length < BATCH_SIZE) break;
-      lastDoc = snap.docs[snap.docs.length - 1];
+    }
+    const next = {};
+    for (const d of docs) {
+      const n = Math.max(0, Math.floor(Number(d.data()?.favCount) || 0));
+      if (n > 0) next[d.id] = n;
     }
     state.songStats = next;
   } catch (error) {
@@ -218,9 +328,8 @@ async function loadSongStats() {
 async function checkAdminRole(user) {
   if (!user || !user.emailVerified) return false;
   if ((user.email || '').toLowerCase() === ADMIN_EMAIL) return true;
-  const path = `admins/${user.uid}`;
   try {
-    const snap = await getDoc(doc(db, 'admins', user.uid));
+    const snap = await getDocSmart(doc(db, 'admins', user.uid));
     return snap.exists();
   } catch (error) {
     console.warn('Admin check skipped:', error?.message || error);
@@ -229,7 +338,7 @@ async function checkAdminRole(user) {
 }
 
 async function ensureUserProfile(user) {
-  if (!user || !user.emailVerified) return;
+  if (!user || !user.emailVerified || isOffline()) return;
   const email = clampStr(user.email || '', LIMITS.EMAIL);
   const displayName = clampStr(user.displayName || (email ? email.split('@')[0] : 'Player'), LIMITS.DISPLAY_NAME);
   const sig = `${user.uid}|${email}|${displayName}`;
@@ -238,7 +347,7 @@ async function ensureUserProfile(user) {
   const path = `users/${user.uid}`;
   try {
     const ref = doc(db, 'users', user.uid);
-    const snap = await getDoc(ref);
+    const snap = await getDocSmart(ref);
     if (!snap.exists()) {
       await setDoc(ref, {
         uid: user.uid,
@@ -259,6 +368,10 @@ async function ensureUserProfile(user) {
     }
     state.lastProfileSig = sig;
   } catch (error) {
+    if (isOfflineError(error)) {
+      console.warn('User profile sync skipped while offline:', error?.message || error);
+      return;
+    }
     handleFirestoreError(error, OperationType.WRITE, path);
   }
 }
@@ -274,8 +387,8 @@ async function loadUserData(user) {
   const plPath = `users/${uid}/playlists`;
   try {
     const [favSnap, plSnap] = await Promise.all([
-      getDocs(query(collection(db, favPath), where('ownerId', '==', uid), limit(200))),
-      getDocs(query(collection(db, plPath), where('ownerId', '==', uid), limit(100)))
+      getDocsSmart(query(collection(db, favPath), where('ownerId', '==', uid), limit(200))),
+      getDocsSmart(query(collection(db, plPath), where('ownerId', '==', uid), limit(100)))
     ]);
     state.favoriteIds = new Set(favSnap.docs.map((d) => d.id));
     state.playlists = plSnap.docs.map((d) => {
@@ -289,6 +402,10 @@ async function loadUserData(user) {
       };
     });
   } catch (error) {
+    if (isOfflineError(error)) {
+      console.warn('Could not load user data offline from cache:', error?.message || error);
+      return;
+    }
     handleFirestoreError(error, OperationType.LIST, `${favPath} | ${plPath}`);
   }
 }
@@ -301,7 +418,7 @@ async function loadSongRequests() {
   const path = 'songRequests';
   try {
     const q = query(collection(db, path), orderBy('createdAt', 'desc'), limit(100));
-    const snap = await getDocs(q);
+    const snap = await getDocsSmart(q);
     state.songRequests = snap.docs.map((d) => {
       const data = d.data();
       return {
@@ -332,7 +449,6 @@ async function handleAuthChange(user) {
 
   if (user && user.emailVerified) {
     state.isAdmin = await checkAdminRole(user);
-    await ensureUserProfile(user);
     await loadUserData(user);
     if (state.isAdmin) {
       await loadSongRequests();
@@ -340,6 +456,12 @@ async function handleAuthChange(user) {
   }
   state.ready = true;
   emit();
+
+  if (user && user.emailVerified && !isOffline()) {
+    ensureUserProfile(user).catch((err) => {
+      console.warn('User profile sync error:', err?.message || err);
+    });
+  }
 }
 
 async function init() {
@@ -350,7 +472,7 @@ async function init() {
   app = initializeApp(cfg);
   auth = getAuth(app);
   // CRITICAL: always pass firestoreDatabaseId
-  db = getFirestore(app, cfg.firestoreDatabaseId);
+  db = createDb(app, cfg.firestoreDatabaseId);
   testConnection();
 
   try {
