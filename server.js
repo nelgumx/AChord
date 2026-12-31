@@ -775,6 +775,7 @@ const publicFiles = new Set([
   '/sw.js',
   '/icon.png',
   '/favicon.ico',
+  '/intro-chord.mp3',
   '/firebase-applet-config.json',
   '/app-firebase.js',
   '/hymns-catalog.js',
