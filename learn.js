@@ -388,6 +388,7 @@
     state.strumPlaying = -1;
     state.strumStep = -1;
     state.scaleActiveMidi = -1;
+    if (window.AChordSound) window.AChordSound.stop(0.06);
   }
 
   function parseChord(name) {
@@ -450,11 +451,12 @@
     return { notes, labels: getChordNotes(name).labels };
   }
 
-  function getChordMidi(name, inst) {
+  function getChordMidi(name, inst, sortUke) {
     if (inst === 'u') {
       const tune = [67, 60, 64, 69];
       const f = getUkeShape(name);
-      return f.map((fr, i) => fr >= 0 ? tune[i] + fr : -1).filter(n => n > 0).sort((a, b) => a - b);
+      const midis = f.map((fr, i) => fr >= 0 ? tune[i] + fr : -1).filter(n => n > 0);
+      return sortUke ? midis.sort((a, b) => a - b) : midis;
     }
     if (inst === 'p') {
       const pv = getPianoVoicing(name);
@@ -505,16 +507,25 @@
   }
 
   function playChord(name, inst, arpeggiate) {
+    const mode = inst || state.inst;
+    const midis = getChordMidi(name, mode, !!arpeggiate);
+    if (!midis.length) return;
+    if (mode !== 'p' && window.AChordSound) {
+      window.AChordSound.strumChord(midis, {
+        inst: mode === 'u' ? 'u' : 'g',
+        arpeggiate: !!arpeggiate,
+        direction: 'down'
+      });
+      return;
+    }
     const ctx = getAudio();
     if (!ctx) return;
-    const midis = getChordMidi(name, inst || state.inst);
-    if (!midis.length) return;
     const now = ctx.currentTime + 0.01;
-    const spread = arpeggiate ? 0.22 : (inst === 'p' ? 0.012 : 0.032);
-    const dur = arpeggiate ? 0.95 : (inst === 'p' ? 1.25 : 1.15);
+    const spread = arpeggiate ? 0.22 : (mode === 'p' ? 0.012 : 0.032);
+    const dur = arpeggiate ? 0.95 : (mode === 'p' ? 1.25 : 1.15);
     const vol = Math.min(0.16, 0.42 / Math.max(3, midis.length));
     midis.forEach((m, i) => {
-      pluckTone(ctx, midiToHz(m), now + i * spread, dur, vol, inst || state.inst);
+      pluckTone(ctx, midiToHz(m), now + i * spread, dur, vol, mode);
     });
   }
 
@@ -525,6 +536,10 @@
   }
 
   function playStrumHit(accent, up) {
+    if (window.AChordSound) {
+      window.AChordSound.playStrumHit(accent, up, { inst: 'g' });
+      return;
+    }
     const ctx = getAudio();
     if (!ctx) return;
     const midis = up ? [55, 59, 62, 67] : [43, 47, 50, 55, 59, 67];
