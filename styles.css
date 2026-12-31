@@ -467,7 +467,7 @@ dialog#metrodlg{width:min(340px,92vw);padding:22px}
 :root[data-accent] #popt #pprint{color:#fff}
 #printSheet{display:none}
 @media print{
- @page{margin:14mm}
+ @page{size:A4;margin:14mm}
  html,body{background:#fff!important;color:#111!important;height:auto!important;overflow:visible!important;display:block!important;padding:0!important;margin:0!important}
  #lib,#sideResizer,main,footer,dialog,#toast,#songBottom,#songZoomPill{display:none!important}
  #printSheet{display:block!important;background:#fff;color:#111;font-family:'Poppins',sans-serif}
