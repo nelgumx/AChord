@@ -1,5 +1,5 @@
 // Pre-cache app shell & required external assets for offline launch; never cache /api/ or Firebase/Google APIs
-const CACHE_NAME = 'aechord-v65';
+const CACHE_NAME = 'aechord-v66';
 
 const GOOGLE_FONTS_CSS = 'https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;700&family=Poppins:wght@400;600;700&family=Courier+Prime:wght@400;700&display=swap';
 
@@ -114,7 +114,7 @@ self.addEventListener('fetch', (e) => {
     e.respondWith(
       fetch(e.request, { cache: 'no-store' })
         .then((r) => {
-          if (r && r.ok) {
+          if (r && r.status === 200) {
             const c = r.clone();
             caches.open(CACHE_NAME).then((x) => x.put(e.request, c)).catch(() => {});
           }
