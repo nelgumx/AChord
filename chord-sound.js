@@ -146,7 +146,7 @@
       body.type = 'peaking';
       body.frequency.value = 235;
       body.Q.value = 1.5;
-      body.gain.value = 2.0;
+      body.gain.value = 3.0;
 
       const scoop = ctx.createBiquadFilter();
       scoop.type = 'peaking';
@@ -158,11 +158,11 @@
       shine.type = 'peaking';
       shine.frequency.value = 2400;
       shine.Q.value = 1.0;
-      shine.gain.value = 1.4;
+      shine.gain.value = -3.0;
 
       const top = ctx.createBiquadFilter();
       top.type = 'lowpass';
-      top.frequency.value = 6200;
+      top.frequency.value = 3500;
       top.Q.value = 0.65;
 
       const revSend = ctx.createGain();
@@ -264,10 +264,10 @@
     // Build seeded, softly filtered excitation burst
     const rng = createRng((midi * 7919) ^ (isUke ? 0x2c1b : 0x6f35));
     const raw = new Float32Array(L);
-    // Lower smoothAlpha = warmer/softer excitation (nylon ukulele)
+    // Lower smoothAlpha = warmer/softer excitation (nylon ukulele and rounded guitar pluck)
     const smoothAlpha = isUke
       ? Math.max(0.16, 0.29 - normPitch * 0.09)
-      : Math.max(0.32, 0.54 - normPitch * 0.14);
+      : Math.max(0.20, 0.34 - normPitch * 0.08);
 
     let exLp = 0;
     for (let i = 0; i < L; i++) {
@@ -276,13 +276,12 @@
       exLp = exLp + smoothAlpha * (n - exLp);
       raw[i] = exLp;
     }
-    // Second gentle smoothing pass for nylon ukulele roundness
-    if (isUke) {
-      let exLp2 = 0;
-      for (let i = 0; i < L; i++) {
-        exLp2 = exLp2 + 0.42 * (raw[i] - exLp2);
-        raw[i] = exLp2;
-      }
+    // Second gentle smoothing pass (softer for nylon ukulele, light rounding for guitar)
+    let exLp2 = 0;
+    const smoothPass2 = isUke ? 0.42 : 0.55;
+    for (let i = 0; i < L; i++) {
+      exLp2 = exLp2 + smoothPass2 * (raw[i] - exLp2);
+      raw[i] = exLp2;
     }
 
     // Pick-position comb filter for authentic hollow plucked harmonic balance
@@ -325,7 +324,7 @@
 
     // Soft pick-attack transient noise burst (short, subtle, woody)
     const pickLen = Math.max(12, Math.floor(sr * (isUke ? 0.0042 : 0.0055)));
-    const pickAmp = isUke ? 0.045 : 0.095;
+    const pickAmp = isUke ? 0.045 : 0.057;
     let pickLp = 0;
     let pickPrev = 0;
 

@@ -710,7 +710,7 @@ app.post('/api/request-song', express.json({ limit: '16kb' }), async (req, res) 
 
     const htmlBody = [
       '<div style="font-family:system-ui,-apple-system,sans-serif;max-width:540px;color:#1F1A14;line-height:1.5">',
-      '<h2 style="margin:0 0 12px;font-size:18px"><span style="color:#F72E0A">A</span>Chord Song Request</h2>',
+      '<h2 style="margin:0 0 12px;font-size:18px"><span style="color:#FF3131">A</span>Chord Song Request</h2>',
       '<table style="width:100%;border-collapse:collapse;background:#FAF9F7;border:1px solid #E4DED5;border-radius:10px">',
       `<tr><td style="padding:10px 14px;font-weight:700;width:120px;border-bottom:1px solid #E4DED5">Song Name</td><td style="padding:10px 14px;border-bottom:1px solid #E4DED5">${escapeHtml(title)}</td></tr>`,
       `<tr><td style="padding:10px 14px;font-weight:700;border-bottom:1px solid #E4DED5">Artist</td><td style="padding:10px 14px;border-bottom:1px solid #E4DED5">${escapeHtml(artist || '(Not specified)')}</td></tr>`,

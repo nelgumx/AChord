@@ -1,18 +1,18 @@
 // Pre-cache app shell & required external assets for offline launch; never cache /api/ or Firebase/Google APIs
-const CACHE_NAME = 'aechord-v66';
+const CACHE_NAME = 'aechord-v68';
 
 const GOOGLE_FONTS_CSS = 'https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@400;700&family=Poppins:wght@400;600;700&family=Courier+Prime:wght@400;700&display=swap';
 
 const APP_ASSETS = [
   './',
   './index.html',
-  './styles.css?v=10',
+  './styles.css?v=11',
   './manifest.json',
-  './icon.png?v=4',
+  './icon.png?v=5',
   './intro-chord.mp3?v=2',
   './firebase-applet-config.json',
   './hymns-catalog.js?v=4',
-  './chord-sound.js?v=1',
+  './chord-sound.js?v=2',
   './learn.js?v=5',
   './app-firebase.js?v=13'
 ];
